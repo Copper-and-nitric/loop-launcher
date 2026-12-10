@@ -144,8 +144,11 @@ internal fun HomeScreen(
                 )
                 stage = ""
             }.onFailure {
+                // 下载/校验失败要把具体文件或网络原因带出来，否则只剩一句「失败」没法查
                 val why = it.message ?: it.javaClass.simpleName
                 stage = "失败：$why"
+                authProblem = "准备失败：$why"
+                needLogin = false
                 LaunchLog.append(context, "启动准备失败：$why")
             }
             busy = false

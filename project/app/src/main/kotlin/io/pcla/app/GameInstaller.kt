@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -66,6 +67,15 @@ object GameInstaller {
         .replace("https://launcher.mojang.com", BMCL)
         .replace("https://resources.download.minecraft.net", "$BMCL/assets")
 
+    /**
+     * 同一份文件的候选地址：先镜像、再官方源。
+     * 只认第一镜像时，镜像抽风 / 某个文件镜像没有，整次安装就会报「下载失败」。
+     */
+    fun mirrors(url: String): List<String> {
+        val m = mirrored(url)
+        return if (m == url) listOf(url) else listOf(m, url)
+    }
+
     suspend fun install(
         context: Context,
         versionId: String,
@@ -74,6 +84,7 @@ object GameInstaller {
     ): Installed = withContext(Dispatchers.IO) {
         val root = File(context.filesDir, "game").apply { mkdirs() }
         onProgress(Progress("读取版本清单"))
+        // 官方清单也进候选：只靠 BMCLAPI 时它一抽风就整次「下载失败」
         val manifestText = fetchText(MANIFEST_URLS.first())
         val entry = VersionManifest.find(VersionManifest.parse(manifestText), versionId)
             ?: error("清单里没有版本 $versionId")
@@ -107,7 +118,7 @@ object GameInstaller {
                         val target = File(root, f.relativePath)
                         if (!isUpToDate(target, f.sha1)) {
                             target.parentFile?.mkdirs()
-                            fetchTo(target, f.url)
+                            fetchTo(target, f.url, f.size ?: -1L)
                             if (f.sha1 != null && !sha1(target).equals(f.sha1, true)) {
                                 target.delete()
                                 error("校验失败：${f.relativePath}")
@@ -281,35 +292,79 @@ object GameInstaller {
 
     // ---- network and files ----
 
-    private fun fetchText(url: String): String = URL(url).openConnection().let { conn ->
-        (conn as HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 30000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "PCLA/0.5")
-        }
-        conn.inputStream.bufferedReader().use { it.readText() }
-    }
+    private fun ua(): String = "PCLA/${BuildConfig.VERSION_NAME}"
 
-    private fun fetchTo(target: File, url: String, attempts: Int = 3) {
+    /** 小文件（清单 / 版本 json / 资源索引）不区分镜像，失败换下一个。 */
+    private fun fetchText(url: String): String {
         var last: Exception? = null
-        repeat(attempts) { i ->
-            try {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 20000
-                    readTimeout = 60000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "PCLA/0.5")
+        for (u in mirrors(url)) {
+            repeat(2) { i ->
+                try {
+                    val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", ua())
+                    }
+                    if (conn.responseCode !in 200..299) {
+                        val code = conn.responseCode
+                        conn.disconnect()
+                        throw IOException("HTTP $code")
+                    }
+                    return conn.inputStream.bufferedReader().use { it.readText() }
+                } catch (e: Exception) {
+                    last = e
+                    if (i == 0) Thread.sleep(400L)
                 }
-                if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
-                conn.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
-                return
-            } catch (e: Exception) {
-                last = e
-                Thread.sleep(800L * (i + 1))
             }
         }
-        throw last ?: IllegalStateException("下载失败 $url")
+        throw IOException("拉不到 $url：${last?.message ?: "网络不通"}", last)
+    }
+
+    /**
+     * 逐个镜像下载到 [target]。
+     *
+     * 与之前的关键区别：先写 .part，下载失败或大小不对就删掉重来，绝不留半截文件。
+     * 半截文件会让下次启动时 sha1 哨兵误判成「文件已损坏」，最后报成校验失败。
+     */
+    private fun fetchTo(target: File, url: String, expectedSize: Long = -1L) {
+        val tmp = File(target.parentFile, target.name + ".part")
+        val errors = ArrayList<String>()
+        for (u in mirrors(url)) {
+            repeat(3) { i ->
+                try {
+                    tmp.delete()
+                    val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15000
+                        readTimeout = 60000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", ua())
+                    }
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        conn.disconnect()
+                        throw IOException("HTTP $code")
+                    }
+                    conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    if (expectedSize > 0 && tmp.length() != expectedSize) {
+                        throw IOException("大小不对：期望 $expectedSize，实际 ${tmp.length()}")
+                    }
+                    // 只有完整下完的临时文件才改名，原子替换
+                    if (target.exists()) target.delete()
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                    return
+                } catch (e: Exception) {
+                    tmp.delete()
+                    val label = if (u.contains("bmclapi")) "BMCLAPI" else "官方源"
+                    if (errors.size < 6) errors += "$label: ${e.message ?: e.javaClass.simpleName}"
+                    if (i < 2) Thread.sleep(600L * (i + 1))
+                }
+            }
+        }
+        throw IOException("下载失败 ${File(url).name}（${errors.distinct().joinToString("；")}）")
     }
 
     private fun writeText(file: File, text: String) {
