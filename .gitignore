@@ -20,3 +20,7 @@ README.md.bak
 
 # 独立项目：PCLA 宣传网站，不属于本仓库，禁止提交
 /pcla-html/
+
+# 凭据 / 账号数据：本地 CSV，永不入库（token 会过期，换一个从这里改）
+*.csv
+pcla-github-token.csv
