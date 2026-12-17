@@ -82,6 +82,22 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" || true
 
+      - name: 编译 Surface Bridge (arm64-v8a)
+        working-directory: project/app/src/main/cpp
+        run: |
+          NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973
+          mkdir -p build
+          cd build
+          cmake -DCMAKE_TOOLCHAIN_FILE=$NDK_HOME/build/cmake/android.toolchain.cmake \
+                -DANDROID_ABI=arm64-v8a \
+                -DANDROID_PLATFORM=android-26 \
+                ..
+          cmake --build . --config Debug
+
+      - name: 检查编译产物
+        run: |
+          ls -lh project/app/src/main/cpp/build/libpcla_surface.so || echo "编译失败"
+
       - name: 构建 Debug APK
         working-directory: project
         run: gradle :app:assembleDebug --no-daemon --stacktrace
