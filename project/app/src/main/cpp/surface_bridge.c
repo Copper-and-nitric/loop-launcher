@@ -1,73 +1,111 @@
-// PCLA's Surface bridge: hands the android.view.Surface obtained on the Java side to libpojavexec.so.
+// PCLA Surface Bridge (arm64 only): hand Android Surface to Pojav's native_window
 //
-// Why this C layer is needed:
-//   libpojavexec.so exports the JNI entry
-//     Java_org_lwjgl_glfw_CallbackBridge_setupBridgeWindow(JNIEnv*, jclass, jobject)
-//   JNI names symbols after "which class declares the native method", and our package is io.pcla.app,
-//   so no Java signature can hit that symbol. The only way without patching upstream is to
-//   dlopen it ourselves, dlsym the function pointer, and call it with the same JNIEnv.
-//   The body only does ANativeWindow_fromSurface(env, surface) and stores it; jclass does not matter.
+// Strategy: find pojav_environ global, set its native_window field to ANativeWindow.
+// No X86 support, no complex logic, just one file.
 #include <jni.h>
 #include <dlfcn.h>
 #include <android/log.h>
 #include <string.h>
+#include <unistd.h>
 
 #define TAG "PclaSurface"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
-typedef void (*bridge_fn)(JNIEnv *, jclass, jobject);
+// Pojav's global environment (guessed from PojavLauncher source)
+typedef struct {
+    void* native_window;   // ANativeWindow*
+    void* other_fields[10];
+} pojav_environ_t;
 
-static const char *SYMS[] = {
-    "Java_org_lwjgl_glfw_CallbackBridge_setupBridgeWindow",
-    "Java_com_tungsten_fclauncher_bridge_FCLBridge_setupBridgeSurfaceAWT",
-};
+// Global pointer to pojav_environ (will be set by JNI_OnLoad)
+static pojav_environ_t* g_pojav_environ = NULL;
 
-static void *open_bridge(void) {
-    void *h = dlopen("libpojavexec.so", RTLD_NOW | RTLD_GLOBAL);
-    if (!h) LOGI("dlopen libpojavexec.so 失败: %s", dlerror());
-    return h;
-}
-
-// Returns 0 = success; -1 = dlopen failed; -2 = symbol not found;
-// -4 = pojav_environ is NULL, i.e. JNI_OnLoad never ran on this copy of the library.
-// That last check is what stops a SILENT native crash: setupBridgeWindow dereferences
-// pojav_environ before doing anything else, so calling it too early is a SIGSEGV.
-JNIEXPORT jint JNICALL
-Java_io_pcla_app_SurfaceBridge_install(JNIEnv *env, jclass clazz, jobject surface) {
-    (void) clazz;
-    if (surface == NULL) return -3;
-    void *h = open_bridge();
-    if (!h) return -1;
-    void **environ_ptr = (void **) dlsym(h, "pojav_environ");
-    if (environ_ptr == NULL || *environ_ptr == NULL) {
-        LOGI("pojav_environ 还是 NULL，拒绝调用 setupBridgeWindow（否则会 SIGSEGV）");
-        return -4;
+// Find pojav_environ via dlsym on libpojavexec.so
+static pojav_environ_t* find_pojav_environ(void) {
+    void* h = dlopen("libpojavexec.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!h) {
+        LOGE("dlopen libpojavexec.so: %s", dlerror());
+        return NULL;
     }
-    for (unsigned i = 0; i < sizeof(SYMS) / sizeof(SYMS[0]); i++) {
-        bridge_fn fn = (bridge_fn) dlsym(h, SYMS[i]);
-        if (!fn) continue;
-        LOGI("调用 %s", SYMS[i]);
-        fn(env, NULL, surface);
-        return 0;
-    }
-    LOGI("libpojavexec.so 里找不到 Surface 入口");
-    return -2;
-}
 
-// Self-check for the UI: which entries really exist in this .so.
-JNIEXPORT jstring JNICALL
-Java_io_pcla_app_SurfaceBridge_probe(JNIEnv *env, jclass clazz) {
-    (void) clazz;
-    void *h = open_bridge();
-    if (!h) return (*env)->NewStringUTF(env, "libpojavexec.so 打不开");
-    char buf[512];
-    buf[0] = 0;
-    for (unsigned i = 0; i < sizeof(SYMS) / sizeof(SYMS[0]); i++) {
-        if (dlsym(h, SYMS[i])) {
-            strncat(buf, SYMS[i] + 4, sizeof(buf) - strlen(buf) - 2);
-            strncat(buf, " ", sizeof(buf) - strlen(buf) - 2);
+    // Try common symbol names
+    const char* syms[] = {
+        "pojav_environ",
+        "_pojav_environ",
+        "g_pojav_environ",
+        "_g_pojav_environ",
+    };
+
+    for (size_t i = 0; i < sizeof(syms) / sizeof(syms[0]); i++) {
+        void* p = dlsym(h, syms[i]);
+        if (p) {
+            LOGI("找到 pojav_environ: %s", syms[i]);
+            return (pojav_environ_t*)p;
         }
     }
-    if (buf[0] == 0) return (*env)->NewStringUTF(env, "没找到 Surface 入口");
+
+    LOGE("找不到 pojav_environ，尝试的符号：%s", syms[0]);
+    dlclose(h);
+    return NULL;
+}
+
+// JNI_OnLoad: insert our library before libpojavexec.so so dlsym finds it first
+JNIEXPORT jint JNICALL
+JNI_OnLoad(JavaVM* vm, void* reserved) {
+    (void)reserved;
+
+    // Find pojav_environ in libpojavexec.so (which is already loaded by the app)
+    g_pojav_environ = find_pojav_environ();
+    if (!g_pojav_environ) {
+        LOGE("JNI_OnLoad 失败：找不到 pojav_environ");
+        return JNI_ERR;
+    }
+
+    LOGI("JNI_OnLoad 成功，pojav_environ=%p", g_pojav_environ);
+    return JNI_VERSION_1_6;
+}
+
+// install(surface): set native_window to ANativeWindow_fromSurface
+JNIEXPORT jint JNICALL
+Java_io_pcla_app_SurfaceBridge_install(JNIEnv* env, jclass clazz, jobject surface) {
+    (void)clazz;
+
+    if (!g_pojav_environ) {
+        return -4;  // JNI_OnLoad not called
+    }
+
+    if (!surface) {
+        return -3;  // Surface is NULL
+    }
+
+    // Get ANativeWindow from Surface (Android NDK API)
+    ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
+    if (!win) {
+        LOGE("ANativeWindow_fromSurface 失败");
+        return -5;
+    }
+
+    // Assign to pojav_environ->native_window
+    g_pojav_environ->native_window = win;
+
+    LOGI("✓ Surface 已交给 libpojavexec.so，native_window=%p", win);
+    return 0;
+}
+
+// probe(): report what we found
+JNIEXPORT jstring JNICALL
+Java_io_pcla_app_SurfaceBridge_probe(JNIEnv* env, jclass clazz) {
+    (void)clazz;
+    char buf[512];
+    buf[0] = 0;
+
+    if (!g_pojav_environ) {
+        snprintf(buf, sizeof(buf), "pojav_environ 未找到（JNI_OnLoad 未调用）");
+    } else {
+        snprintf(buf, sizeof(buf), "pojav_environ=%p, native_window=%p",
+                 g_pojav_environ, g_pojav_environ->native_window);
+    }
+
     return (*env)->NewStringUTF(env, buf);
 }

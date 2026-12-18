@@ -84,9 +84,8 @@ object GameInstaller {
     ): Installed = withContext(Dispatchers.IO) {
         // 优先使用外部存储（Android/data），失败时降级到私有目录作为备份
         val root = try {
-            val externalDir = File(context.getExternalFilesDir("game")?.absolutePath ?: "",
-                                   "game").apply { mkdirs() }
-            if (externalDir.exists()) {
+            val externalDir = context.getExternalFilesDir("game")
+            if (externalDir != null && externalDir.exists()) {
                 externalDir
             } else {
                 // 降级：使用私有目录作为备份

@@ -71,7 +71,7 @@ jobs:
           accept-android-sdk-licenses: true
 
       - name: 装 NDK 27
-        run: echo "y" | sdkmanager "android-ndk;27"
+        run: echo "y" | sdkmanager "android-ndk;27.0.12077973"
 
       - name: 装 Gradle 8.9
         uses: gradle/actions/setup-gradle@v6
