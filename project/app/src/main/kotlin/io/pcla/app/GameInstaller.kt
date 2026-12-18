@@ -82,7 +82,21 @@ object GameInstaller {
         heapMb: Int,
         onProgress: (Progress) -> Unit,
     ): Installed = withContext(Dispatchers.IO) {
-        val root = File(context.filesDir, "game").apply { mkdirs() }
+        // 优先使用外部存储（Android/data），失败时降级到私有目录作为备份
+        val root = try {
+            val externalDir = File(context.getExternalFilesDir("game")?.absolutePath ?: "",
+                                   "game").apply { mkdirs() }
+            if (externalDir.exists()) {
+                externalDir
+            } else {
+                // 降级：使用私有目录作为备份
+                File(context.filesDir, "game").apply { mkdirs() }
+            }
+        } catch (e: Exception) {
+            // 权限异常时降级到私有目录
+            File(context.filesDir, "game").apply { mkdirs() }
+        }
+
         onProgress(Progress("读取版本清单"))
         // 官方清单也进候选：只靠 BMCLAPI 时它一抽风就整次「下载失败」
         val manifestText = fetchText(MANIFEST_URLS.first())

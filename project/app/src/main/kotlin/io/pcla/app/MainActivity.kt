@@ -1,22 +1,75 @@
 package io.pcla.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Environment
 import android.graphics.Color
 import android.net.Uri
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import io.pcla.app.ui.PclaApp
 import io.pcla.app.ui.theme.PclaTheme
 import io.pcla.app.ui.theme.ThemePrefs
 import io.pcla.app.ui.theme.Ui
 
 class MainActivity : ComponentActivity() {
+    private val storagePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                LaunchLog.append(this, "⚠️ 存储权限被拒绝，存档将保存到私有目录（Android/data 不可用）")
+            }
+        }
+
+    private val manageStorageLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !Environment.isExternalStorageManager()) {
+                LaunchLog.append(this, "⚠️ MANAGE_EXTERNAL_STORAGE 权限被拒绝，存档将保存到私有目录")
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Android 11+ 请求 MANAGE_EXTERNAL_STORAGE 权限
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!Environment.isExternalStorageManager()) {
+                try {
+                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    manageStorageLauncher.launch(intent)
+                } catch (e: Exception) {
+                    // 兼容旧版 Android，fallback 到普通存储权限
+                    val granted = ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted) {
+                        storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    }
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // Android 6-10 请求普通存储权限
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+
         // The skin is read before the first frame so the window background and bar icons match it.
         val light = ThemePrefs.isLight(this)
         Ui.apply(light)
