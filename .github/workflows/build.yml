@@ -1,18 +1,10 @@
-# PCLA · GitHub Actions 构建
-#
-# 设计要点：
-#   1. 拆两个 job：先跑纯 JVM 自检（不装 Android SDK），再打 APK。自检挂了几十秒就能看到。
-#   2. 不依赖仓库里的 gradlew（权限 644、从未在 CI 实跑过），改用 setup-gradle 指定 8.9。
-#   3. 每个命令带 --stacktrace，失败日志才有堆栈。
-#   4. 不重命名 APK，直接上传 *.apk，避免 mv 找不到文件连带上传失败。
-
 name: Build APK
 
 on:
   push:
-    branches: [ "master", "main" ]
+    branches: ["master", "main"]
   pull_request:
-    branches: [ "master", "main" ]
+    branches: ["master", "main"]
   workflow_dispatch:
 
 permissions:
@@ -22,24 +14,28 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GRADLE_VERSION: "8.9"
+  NDK_VERSION: "27.0.12077973"
+
 jobs:
   core-check:
     name: 纯逻辑自检
     runs-on: ubuntu-latest
     steps:
       - name: 拉代码
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: 装 JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: 装 Gradle 8.9
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: ${{ env.GRADLE_VERSION }}
 
       - name: 环境信息
         run: |
@@ -54,77 +50,132 @@ jobs:
     name: 打 Debug APK
     needs: core-check
     runs-on: ubuntu-latest
+
     steps:
       - name: 拉代码
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: 装 JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: 装 Android SDK 34
-        uses: android-actions/setup-android@v4
+      - name: 装 Android SDK
+        uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
           accept-android-sdk-licenses: true
 
-      - name: 装 NDK 27
-        run: echo "y" | sdkmanager "ndk;27.0.12077973"
+      - name: 安装需要的 SDK 包
+        run: |
+          sdkmanager --sdk_root="${ANDROID_HOME}" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" || true
 
       - name: 装 Gradle 8.9
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: ${{ env.GRADLE_VERSION }}
 
       - name: 环境信息
         run: |
           java -version
           gradle --version
           echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/platforms" || true
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
+          echo "NDK_VERSION=$NDK_VERSION"
+          echo "---- SDK 目录 ----"
+          ls -lah "$ANDROID_HOME" || true
+          echo "---- NDK 目录 ----"
+          ls -lah "$ANDROID_HOME/ndk" || true
+          ls -lah "$ANDROID_HOME/ndk-bundle" || true
+          echo "---- cmdline-tools ----"
+          ls -lah "$ANDROID_HOME/cmdline-tools" || true
 
-      - name: 编译 Surface Bridge (arm64-v8a)
-        working-directory: project/app/src/main/cpp
+      - name: 确保 NDK 27 存在
         run: |
-          NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973
-          mkdir -p build
-          cd build
-          cmake -DCMAKE_TOOLCHAIN_FILE=$NDK_HOME/build/cmake/android.toolchain.cmake \
-                -DANDROID_ABI=arm64-v8a \
-                -DANDROID_PLATFORM=android-26 \
-                ..
-          cmake --build . --config Debug
+          set -e
+          TARGET="$ANDROID_HOME/ndk/$NDK_VERSION"
 
-      - name: 检查编译产物
+          if [ -d "$TARGET" ]; then
+            echo "已找到 NDK: $TARGET"
+            echo "ANDROID_NDK_HOME=$TARGET" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          echo "未找到 $TARGET，尝试 sdkmanager 安装"
+          echo "y" | sdkmanager --sdk_root="$ANDROID_HOME" "ndk;$NDK_VERSION" || true
+
+          if [ -d "$TARGET" ]; then
+            echo "安装后找到 NDK: $TARGET"
+            echo "ANDROID_NDK_HOME=$TARGET" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          echo "---- 安装后 NDK 目录 ----"
+          ls -lah "$ANDROID_HOME/ndk" || true
+          ls -lah "$ANDROID_HOME/ndk-bundle" || true
+
+          echo "找不到 NDK $NDK_VERSION"
+          exit 1
+
+      - name: 检查 Gradle/NDK 配置
+        working-directory: project
         run: |
-          ls -lh project/app/src/main/cpp/build/libpcla_surface.so || echo "编译失败"
+          echo "---- gradle.properties ----"
+          sed -n '1,200p' gradle.properties || true
+          echo "---- app/build.gradle ----"
+          sed -n '1,260p' app/build.gradle || true
+          echo "---- CMakeLists.txt ----"
+          sed -n '1,260p' app/src/main/cpp/CMakeLists.txt || true
 
       - name: 构建 Debug APK
         working-directory: project
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          gradle :app:assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            --info \
+            -Pandroid.ndkVersion=${{ env.NDK_VERSION }}
 
-      - name: 看看产出了什么
+      - name: 查看 native 构建产物
         if: always()
         run: |
-          find project/app/build/outputs -name "*.apk" -exec ls -lh {} \; || echo "没有 APK"
+          echo "---- .cxx 目录 ----"
+          find project/app/.cxx -maxdepth 5 -type f \( -name '*.so' -o -name '*.o' -o -name '*.a' \) 2>/dev/null | head -200 || true
+
+          echo "---- build 目录 so ----"
+          find project/app/build -type f -name '*.so' 2>/dev/null | head -200 || true
+
+          echo "---- jniLibs ----"
+          find project/app/src/main/jniLibs -type f -name '*.so' 2>/dev/null | head -200 || true
+
+      - name: 检查 APK 内容
+        if: success()
+        run: |
+          APK=$(find project/app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' | head -n 1)
+          echo "APK=$APK"
+          unzip -l "$APK" | grep -E 'lib/|\.so' || true
 
       - name: 上传 APK
         if: success()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: PCLA-debug
           path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: 失败时上传日志
+      - name: 上传失败日志
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: build-logs
           path: |
-            project/**/build/reports/**
+            project/app/build/reports/**
+            project/app/.cxx/**
+            project/app/build/outputs/logs/**
           if-no-files-found: warn
           retention-days: 7
