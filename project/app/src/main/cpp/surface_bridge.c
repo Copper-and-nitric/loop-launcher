@@ -82,16 +82,42 @@ Java_io_pcla_app_SurfaceBridge_install(JNIEnv* env, jclass clazz, jobject surfac
     }
 
     // Get ANativeWindow from Surface (Android NDK API)
-    ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
-    if (!win) {
-        LOGE("ANativeWindow_fromSurface 失败");
+    // In NDK 27+, ANativeWindow_fromSurface returns int (token)
+    int token = ANativeWindow_fromSurface(env, surface);
+    if (token <= 0) {
+        LOGE("ANativeWindow_fromSurface 失败: token=%d", token);
         return -5;
     }
+
+    // Acquire ANativeWindow* from token (NDK 27+)
+    ANativeWindow* win = (ANativeWindow*)token;
+    ANativeWindow_acquire(win);
 
     // Assign to pojav_environ->native_window
     g_pojav_environ->native_window = win;
 
     LOGI("✓ Surface 已交给 libpojavexec.so，native_window=%p", win);
+    return 0;
+}
+
+// uninstall(): release ANativeWindow
+JNIEXPORT jint JNICALL
+Java_io_pcla_app_SurfaceBridge_uninstall(JNIEnv* env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+
+    if (!g_pojav_environ) {
+        return -1;  // Not initialized
+    }
+
+    if (!g_pojav_environ->native_window) {
+        return -2;  // No window to release
+    }
+
+    ANativeWindow_release(g_pojav_environ->native_window);
+    g_pojav_environ->native_window = NULL;
+
+    LOGI("✓ ANativeWindow 已释放");
     return 0;
 }
 
