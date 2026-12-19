@@ -82,15 +82,13 @@ Java_io_pcla_app_SurfaceBridge_install(JNIEnv* env, jclass clazz, jobject surfac
     }
 
     // Get ANativeWindow from Surface (Android NDK API)
-    // In NDK 27+, ANativeWindow_fromSurface returns int (token)
-    int token = ANativeWindow_fromSurface(env, surface);
-    if (token <= 0) {
-        LOGE("ANativeWindow_fromSurface 失败: token=%d", token);
+    ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
+    if (!win) {
+        LOGE("ANativeWindow_fromSurface 失败");
         return -5;
     }
 
-    // Acquire ANativeWindow* from token (NDK 27+)
-    ANativeWindow* win = (ANativeWindow*)token;
+    // Acquire ANativeWindow* (keep ref)
     ANativeWindow_acquire(win);
 
     // Assign to pojav_environ->native_window
