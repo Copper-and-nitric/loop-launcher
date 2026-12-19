@@ -5,6 +5,8 @@
 #include <jni.h>
 #include <dlfcn.h>
 #include <android/log.h>
+#include <android/native_window.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
