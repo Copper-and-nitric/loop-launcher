@@ -71,7 +71,7 @@ jobs:
           accept-android-sdk-licenses: true
 
       - name: 装 NDK 27
-        run: echo "y" | sdkmanager "android-ndk;27.0.12077973"
+        run: echo "y" | sdkmanager "ndk;27.0.12077973"
 
       - name: 装 Gradle 8.9
         uses: gradle/actions/setup-gradle@v6
@@ -88,7 +88,7 @@ jobs:
       - name: 编译 Surface Bridge (arm64-v8a)
         working-directory: project/app/src/main/cpp
         run: |
-          NDK_HOME=$ANDROID_HOME/ndk/27
+          NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973
           mkdir -p build
           cd build
           cmake -DCMAKE_TOOLCHAIN_FILE=$NDK_HOME/build/cmake/android.toolchain.cmake \
