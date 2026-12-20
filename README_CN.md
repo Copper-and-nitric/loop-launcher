@@ -1,6 +1,6 @@
 # PCLA (Plain Craft Launcher for Android)
 
-**当前状态：** Alpha 0.1.0（早期开发阶段）
+**当前状态：** Alpha 0.7.3（早期开发阶段）
 **开源协议：** AGPL-3.0
 **核心语言：** Kotlin / Python
 

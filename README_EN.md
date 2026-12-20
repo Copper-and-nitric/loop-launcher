@@ -1,6 +1,6 @@
 # PCLA (Plain Craft Launcher for Android)
 
-**Status:** Alpha 0.1.0 (Early Development)
+**Status:** Alpha 0.7.3 (Early Development)
 **License:** AGPL-3.0
 **Core Languages:** Kotlin, Python
 

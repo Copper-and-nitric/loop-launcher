@@ -7,7 +7,10 @@ All entries are bilingual: Chinese first, then English.
 
 ---
 
-## [Unreleased] — 2026-11-22
+## [0.7.3-alpha] — 2026-12-20
+
+> 0.3.0–0.7.2 是未单独归档的开发构建；本条目覆盖当前 0.7.3-alpha 的全部变化。
+> 0.3.0–0.7.2 were unreleased dev builds; this entry covers everything in 0.7.3-alpha.
 
 ### 变更 / Changed
 
@@ -32,6 +35,24 @@ All entries are bilingual: Chinese first, then English.
 
 - `PclRow` 改成真正的 `Row`，任务列表里的 `weight` 不再被当成 Column 的权重。
   **PclRow** is a real Row now, so `weight` inside task rows behaves.
+
+- **离线 / 微软正版登录**：补齐账号登录；修复建窗崩溃，并让崩溃信息直接可读。
+  **Offline / Microsoft login**: account sign-in added; window-creation crashes fixed and made readable.
+
+- **下载失败回退**：下载失败或 SHA-1 校验失败时自动换镜像，并改为原子落盘，避免留下半个文件。
+  **Download fallback**: failed downloads or SHA-1 mismatches now fall back to the next mirror and write atomically, so no half-written files are left behind.
+
+- **存储权限**：Android 11+ 申请 `MANAGE_EXTERNAL_STORAGE`，存档优先落到 `Android/data`。
+  **Storage**: Android 11+ requests `MANAGE_EXTERNAL_STORAGE`; saves go to `Android/data` when available.
+
+- **Surface 交接**：JNI 桥把 Android Surface 交给 `libpojavexec.so`；修正 NDK 27 下 `ANativeWindow_fromSurface` 的头文件与返回类型，并正确解引用 `pojav_environ` 指针。
+  **Surface handoff**: the JNI bridge hands the Android Surface to `libpojavexec.so`; fixed the NDK 27 `ANativeWindow_fromSurface` header/return type and the `pojav_environ` pointer dereference.
+
+- **启动日志**：逐个原生库记录加载结果，启动日志里直接显示版本号。
+  **Launch log**: records each native library load and shows the app version.
+
+- **CI / 构建**：绕过 `android-actions/setup-android` 的 `sdkmanager tools` 失败；恢复误删的 adaptive icon、Java 17 `universal.tar.xz` 与 `gradle-wrapper.jar`；修复 `MainActivity` 的 `Environment` 导入。CI 使用固定签名密钥（GitHub secrets），debug 包可覆盖升级。
+  **CI / build**: bypassed the `sdkmanager tools` failure in `android-actions/setup-android`; restored the accidentally deleted adaptive icons, Java 17 `universal.tar.xz` and `gradle-wrapper.jar`; fixed the `Environment` import in `MainActivity`. CI now signs with a fixed key (GitHub secrets), so debug APKs can be installed over each other.
 
 ---
 

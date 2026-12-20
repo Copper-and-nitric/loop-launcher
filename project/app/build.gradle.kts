@@ -4,6 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Fixed signing key for CI, supplied through GitHub Actions secrets. Local builds without
+// these env vars keep the default debug keystore.
+val pclaKeystoreFile = System.getenv("PCLA_KEYSTORE_FILE")
+val pclaKeystorePassword = System.getenv("PCLA_KEYSTORE_PASSWORD")
+val pclaKeyAlias = System.getenv("PCLA_KEY_ALIAS")
+val pclaKeyPassword = System.getenv("PCLA_KEY_PASSWORD")
+
 android {
     namespace = "io.pcla.app"
     compileSdk = 34
@@ -21,9 +28,29 @@ android {
         }
     }
 
+    signingConfigs {
+        if (!pclaKeystoreFile.isNullOrBlank() &&
+            !pclaKeystorePassword.isNullOrBlank() &&
+            !pclaKeyAlias.isNullOrBlank()
+        ) {
+            create("pcla") {
+                storeFile = file(pclaKeystoreFile)
+                storePassword = pclaKeystorePassword
+                keyAlias = pclaKeyAlias
+                keyPassword = pclaKeyPassword ?: pclaKeystorePassword
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Stable signature so CI debug APKs can be installed over each other.
+            signingConfigs.findByName("pcla")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("pcla")?.let { signingConfig = it }
         }
     }
 

@@ -136,6 +136,27 @@ jobs:
           echo "---- CMakeLists.txt ----"
           sed -n '1,260p' app/src/main/cpp/CMakeLists.txt || true
 
+      - name: 准备固定签名密钥
+        env:
+          PCLA_KEYSTORE_BASE64: ${{ secrets.PCLA_KEYSTORE_BASE64 }}
+          PCLA_KEYSTORE_PASSWORD: ${{ secrets.PCLA_KEYSTORE_PASSWORD }}
+          PCLA_KEY_ALIAS: ${{ secrets.PCLA_KEY_ALIAS }}
+          PCLA_KEY_PASSWORD: ${{ secrets.PCLA_KEY_PASSWORD }}
+        run: |
+          if [ -z "$PCLA_KEYSTORE_BASE64" ]; then
+            echo "未配置 PCLA_KEYSTORE_BASE64，沿用默认 debug 签名"
+            exit 0
+          fi
+          echo "$PCLA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pcla-signing.p12"
+          chmod 600 "$RUNNER_TEMP/pcla-signing.p12"
+          {
+            echo "PCLA_KEYSTORE_FILE=$RUNNER_TEMP/pcla-signing.p12"
+            echo "PCLA_KEYSTORE_PASSWORD=$PCLA_KEYSTORE_PASSWORD"
+            echo "PCLA_KEY_ALIAS=$PCLA_KEY_ALIAS"
+            echo "PCLA_KEY_PASSWORD=${PCLA_KEY_PASSWORD:-$PCLA_KEYSTORE_PASSWORD}"
+          } >> "$GITHUB_ENV"
+          echo "✓ 使用固定签名密钥（alias=$PCLA_KEY_ALIAS）"
+
       - name: 构建 Debug APK
         working-directory: project
         run: |
