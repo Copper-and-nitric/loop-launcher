@@ -5,10 +5,9 @@ import android.view.Surface
 /**
  * Hand the Android Surface to the bundled libpojavexec.so.
  *
- * The entry name is Java_org_lwjgl_glfw_CallbackBridge_setupBridgeWindow — a JNI symbol name is
- * decided by the class declaring the native method, so the bundle ships a class of the same name,
- * app/src/main/java/org/lwjgl/glfw/CallbackBridge.java, and the native method resolves (primary
- * path). The dlopen + dlsym in src/main/cpp/surface_bridge.c is the fallback for the same thing.
+ * Native side: src/main/cpp/surface_bridge.c finds `pojav_environ` in libpojavexec.so with
+ * dlsym and writes `ANativeWindow_fromSurface(surface)` into its `pojavWindow` field.
+ * The JNI method names must stay in sync with Java_io_pcla_app_SurfaceBridge_install/probe.
  */
 object SurfaceBridge {
     init {
@@ -22,18 +21,10 @@ object SurfaceBridge {
     fun describe(): String = runCatching { probe() }.getOrElse { "加载失败：${it.message}" }
 
     /**
-     * Reflectively call `org.lwjgl.glfw.CallbackBridge.setupBridgeWindow(Object)`.
-     *
-     * Why reflection instead of a direct reference: that class lives in `src/main/java` (the Java
-     * source set), and the Kotlin compiler's visibility into this module's Java sources depends on
-     * the AGP version and build order (CI #44 died on `Unresolved reference: lwjgl`); reflection
-     * only needs the class at runtime, zero compile-time coupling, and dlsym still backstops it.
-     */
-    /**
      * null means success; otherwise a Chinese-language reason.
      *
-     * Always goes through the C guard: the native side checks `pojav_environ` before calling
-     * setupBridgeWindow, so "library loaded but JNI_OnLoad never ran" becomes a readable error
+     * Always goes through the C guard: the native side checks `pojav_environ` before writing
+     * `pojavWindow`, so "library loaded but pojav_environ not found" becomes a readable error
      * instead of a SIGSEGV that takes the whole :game process down.
      */
     fun attach(surface: Surface): String? {

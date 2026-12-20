@@ -1,124 +1,114 @@
-// PCLA Surface Bridge (arm64 only): hand Android Surface to Pojav's native_window
+// PCLA Surface Bridge (arm64 only): hand the Android Surface to Pojav's native window.
 //
-// Strategy: find pojav_environ global, set its native_window field to ANativeWindow.
-// No X86 support, no complex logic, just one file.
+// libpojavexec.so owns the real `pojav_environ` struct. Only its first field is needed here:
+//   struct pojav_environ_s { struct ANativeWindow* pojavWindow; ... };
+// Mirror just that field instead of guessing the rest of the layout.
 #include <jni.h>
 #include <dlfcn.h>
 #include <android/log.h>
 #include <android/native_window.h>
+#include <android/native_window_jni.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #define TAG "PclaSurface"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
-// Pojav's global environment (guessed from PojavLauncher source)
 typedef struct {
-    void* native_window;   // ANativeWindow*
-    void* other_fields[10];
+    ANativeWindow* pojavWindow;
 } pojav_environ_t;
 
-// Global pointer to pojav_environ (will be set by JNI_OnLoad)
 static pojav_environ_t* g_pojav_environ = NULL;
 
-// Find pojav_environ via dlsym on libpojavexec.so
+// libpojavexec exports `struct pojav_environ_s *pojav_environ;` — an 8-byte pointer variable.
+// dlsym() returns the address of that variable, so dereference it once to reach the struct.
 static pojav_environ_t* find_pojav_environ(void) {
+    if (g_pojav_environ) return g_pojav_environ;
+
     void* h = dlopen("libpojavexec.so", RTLD_NOW | RTLD_NOLOAD);
     if (!h) {
         LOGE("dlopen libpojavexec.so: %s", dlerror());
         return NULL;
     }
 
-    // Try common symbol names
     const char* syms[] = {
         "pojav_environ",
         "_pojav_environ",
         "g_pojav_environ",
         "_g_pojav_environ",
     };
-
+    pojav_environ_t* env = NULL;
     for (size_t i = 0; i < sizeof(syms) / sizeof(syms[0]); i++) {
         void* p = dlsym(h, syms[i]);
         if (p) {
-            LOGI("找到 pojav_environ: %s", syms[i]);
-            return (pojav_environ_t*)p;
+            env = *(pojav_environ_t**) p;
+            LOGI("找到 %s: %p", syms[i], (void*) env);
+            break;
         }
     }
-
-    LOGE("找不到 pojav_environ，尝试的符号：%s", syms[0]);
+    if (!env) {
+        LOGE("找不到 pojav_environ（libpojavexec.so 还没加载？）");
+    }
     dlclose(h);
-    return NULL;
+    g_pojav_environ = env;
+    return env;
 }
 
-// JNI_OnLoad: insert our library before libpojavexec.so so dlsym finds it first
+// Never fail the library load just because libpojavexec is not loaded yet: the launcher UI may
+// touch SurfaceBridge before GameActivity loads the Pojav libraries. Resolve lazily in install().
 JNIEXPORT jint JNICALL
 JNI_OnLoad(JavaVM* vm, void* reserved) {
-    (void)reserved;
+    (void) vm;
+    (void) reserved;
 
-    // Find pojav_environ in libpojavexec.so (which is already loaded by the app)
-    g_pojav_environ = find_pojav_environ();
-    if (!g_pojav_environ) {
-        LOGE("JNI_OnLoad 失败：找不到 pojav_environ");
-        return JNI_ERR;
+    if (find_pojav_environ()) {
+        LOGI("JNI_OnLoad 成功，pojav_environ=%p", (void*) g_pojav_environ);
+    } else {
+        LOGI("JNI_OnLoad：libpojavexec 尚未加载，稍后再找 pojav_environ");
     }
-
-    LOGI("JNI_OnLoad 成功，pojav_environ=%p", g_pojav_environ);
     return JNI_VERSION_1_6;
 }
 
-// install(surface): set native_window to ANativeWindow_fromSurface
+// install(surface): set pojav_environ->pojavWindow to ANativeWindow_fromSurface
 JNIEXPORT jint JNICALL
-Java_io_pcla_app_SurfaceBridge_install(JNIEnv* env, jclass clazz, jobject surface) {
-    (void)clazz;
-
-    if (!g_pojav_environ) {
-        return -4;  // JNI_OnLoad not called
-    }
+Java_io_pcla_app_SurfaceBridge_install(JNIEnv* env, jobject thiz, jobject surface) {
+    (void) thiz;
 
     if (!surface) {
         return -3;  // Surface is NULL
     }
+    if (!find_pojav_environ()) {
+        return -4;  // libpojavexec not loaded yet / pojav_environ not found
+    }
 
-    // Get ANativeWindow from Surface (Android NDK API)
-    // In NDK 27+, ANativeWindow_fromSurface returns int (token)
-    int token = ANativeWindow_fromSurface(env, surface);
-    if (token <= 0) {
-        LOGE("ANativeWindow_fromSurface 失败: token=%d", token);
+    // ANativeWindow_fromSurface() returns an owned ANativeWindow*; uninstall() releases it.
+    ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
+    if (!win) {
+        LOGE("ANativeWindow_fromSurface 失败");
         return -5;
     }
 
-    // Convert token to ANativeWindow* (NDK 27+)
-    // The token is actually a pointer value, just cast it back
-    ANativeWindow* win = (ANativeWindow*)token;
-
-    // Acquire ANativeWindow* (keep ref)
-    ANativeWindow_acquire(win);
-
-    // Assign to pojav_environ->native_window
-    g_pojav_environ->native_window = win;
-
-    LOGI("✓ Surface 已交给 libpojavexec.so，native_window=%p", win);
+    g_pojav_environ->pojavWindow = win;
+    LOGI("✓ Surface 已交给 libpojavexec.so，pojavWindow=%p", (void*) win);
     return 0;
 }
 
-// uninstall(): release ANativeWindow
+// uninstall(): release the ANativeWindow we handed over
 JNIEXPORT jint JNICALL
-Java_io_pcla_app_SurfaceBridge_uninstall(JNIEnv* env, jclass clazz) {
-    (void)env;
-    (void)clazz;
+Java_io_pcla_app_SurfaceBridge_uninstall(JNIEnv* env, jobject thiz) {
+    (void) env;
+    (void) thiz;
 
-    if (!g_pojav_environ) {
+    if (!find_pojav_environ()) {
         return -1;  // Not initialized
     }
-
-    if (!g_pojav_environ->native_window) {
+    if (!g_pojav_environ->pojavWindow) {
         return -2;  // No window to release
     }
 
-    ANativeWindow_release(g_pojav_environ->native_window);
-    g_pojav_environ->native_window = NULL;
+    ANativeWindow_release(g_pojav_environ->pojavWindow);
+    g_pojav_environ->pojavWindow = NULL;
 
     LOGI("✓ ANativeWindow 已释放");
     return 0;
@@ -126,16 +116,15 @@ Java_io_pcla_app_SurfaceBridge_uninstall(JNIEnv* env, jclass clazz) {
 
 // probe(): report what we found
 JNIEXPORT jstring JNICALL
-Java_io_pcla_app_SurfaceBridge_probe(JNIEnv* env, jclass clazz) {
-    (void)clazz;
+Java_io_pcla_app_SurfaceBridge_probe(JNIEnv* env, jobject thiz) {
+    (void) thiz;
     char buf[512];
-    buf[0] = 0;
 
-    if (!g_pojav_environ) {
-        snprintf(buf, sizeof(buf), "pojav_environ 未找到（JNI_OnLoad 未调用）");
+    if (!find_pojav_environ()) {
+        snprintf(buf, sizeof(buf), "pojav_environ 未找到（libpojavexec.so 还没加载？）");
     } else {
-        snprintf(buf, sizeof(buf), "pojav_environ=%p, native_window=%p",
-                 g_pojav_environ, g_pojav_environ->native_window);
+        snprintf(buf, sizeof(buf), "pojav_environ=%p, pojavWindow=%p",
+                 (void*) g_pojav_environ, (void*) g_pojav_environ->pojavWindow);
     }
 
     return (*env)->NewStringUTF(env, buf);

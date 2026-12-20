@@ -207,18 +207,23 @@ internal fun LaunchScreen(heapMb: Int) {
                                 append("Surface 还没创建，等屏幕那一块显示出来")
                             } else {
                                 append("--- 交接 Surface 后同进程启动 ---")
-                                append("native 入口：" + SurfaceBridge.describe())
-                                append("走 org.lwjgl.glfw.CallbackBridge.setupBridgeWindow（真 JNI）")
-                                val err = SurfaceBridge.attach(s)
-                                if (err != null) {
-                                    append("✗ Surface 交接失败：" + err)
-                                } else {
-                                    append("✓ Surface 已交给 libpojavexec.so")
-                                    append(InProcessLauncher.loadNative(context).getOrElse {
-                                        "载入失败：" + (it.message ?: it.javaClass.simpleName)
-                                    })
-                                    val code = InProcessLauncher.launch(context, installed!!, heapMb) { append(it) }
-                                    append("launchJVM 返回 $code")
+                                // libpojavexec must be loaded before the bridge looks for pojav_environ.
+                                val load = InProcessLauncher.loadNative(context)
+                                load.onFailure {
+                                    append("载入原生库失败：" + (it.message ?: it.javaClass.simpleName))
+                                }
+                                if (load.isSuccess) {
+                                    append(load.getOrThrow())
+                                    append("native 入口：" + SurfaceBridge.describe())
+                                    append("走 SurfaceBridge.install → pojav_environ->pojavWindow（真 JNI）")
+                                    val err = SurfaceBridge.attach(s)
+                                    if (err != null) {
+                                        append("✗ Surface 交接失败：" + err)
+                                    } else {
+                                        append("✓ Surface 已交给 libpojavexec.so")
+                                        val code = InProcessLauncher.launch(context, installed!!, heapMb) { append(it) }
+                                        append("launchJVM 返回 $code")
+                                    }
                                 }
                             }
                         }.onFailure { append("失败：" + (it.message ?: it.javaClass.simpleName)) }

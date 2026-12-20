@@ -61,17 +61,49 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: 装 Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          accept-android-sdk-licenses: true
-
-      - name: 安装需要的 SDK 包
+      - name: 准备 Android SDK 组件
         run: |
-          sdkmanager --sdk_root="${ANDROID_HOME}" \
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          echo "SDK=$SDK"
+
+          # 不再使用 android-actions/setup-android@v3：它会在新的 cmdline-tools 上执行
+          # `sdkmanager tools`，而 tools 包已被移除，导致还没开始编译就失败。
+          # 这里直接用 runner 自带的 SDK 和 sdkmanager 安装需要的组件。
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ]; then
+            SDKMGR="$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -z "$SDKMGR" ]; then
+            echo "找不到 sdkmanager"
+            ls -lah "$SDK" || true
+            exit 1
+          fi
+          echo "sdkmanager=$SDKMGR"
+
+          yes | "$SDKMGR" --sdk_root="$SDK" --licenses >/dev/null || true
+          yes | "$SDKMGR" --sdk_root="$SDK" \
             "platform-tools" \
             "platforms;android-34" \
-            "build-tools;34.0.0" || true
+            "build-tools;34.0.0" \
+            "cmake;3.22.1" \
+            "ndk;$NDK_VERSION"
+
+          test -d "$SDK/platforms/android-34"
+          test -d "$SDK/build-tools/34.0.0"
+          test -d "$SDK/cmake/3.22.1"
+          test -d "$SDK/ndk/$NDK_VERSION"
+
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "ANDROID_NDK_HOME=$SDK/ndk/$NDK_VERSION"
+            echo "ANDROID_NDK_ROOT=$SDK/ndk/$NDK_VERSION"
+          } >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMGR")" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
       - name: 装 Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -94,40 +126,13 @@ jobs:
           echo "---- cmdline-tools ----"
           ls -lah "$ANDROID_HOME/cmdline-tools" || true
 
-      - name: 确保 NDK 27 存在
-        run: |
-          set -e
-          TARGET="$ANDROID_HOME/ndk/$NDK_VERSION"
-
-          if [ -d "$TARGET" ]; then
-            echo "已找到 NDK: $TARGET"
-            echo "ANDROID_NDK_HOME=$TARGET" >> "$GITHUB_ENV"
-            exit 0
-          fi
-
-          echo "未找到 $TARGET，尝试 sdkmanager 安装"
-          echo "y" | sdkmanager --sdk_root="$ANDROID_HOME" "ndk;$NDK_VERSION" || true
-
-          if [ -d "$TARGET" ]; then
-            echo "安装后找到 NDK: $TARGET"
-            echo "ANDROID_NDK_HOME=$TARGET" >> "$GITHUB_ENV"
-            exit 0
-          fi
-
-          echo "---- 安装后 NDK 目录 ----"
-          ls -lah "$ANDROID_HOME/ndk" || true
-          ls -lah "$ANDROID_HOME/ndk-bundle" || true
-
-          echo "找不到 NDK $NDK_VERSION"
-          exit 1
-
       - name: 检查 Gradle/NDK 配置
         working-directory: project
         run: |
           echo "---- gradle.properties ----"
           sed -n '1,200p' gradle.properties || true
-          echo "---- app/build.gradle ----"
-          sed -n '1,260p' app/build.gradle || true
+          echo "---- app/build.gradle.kts ----"
+          sed -n '1,260p' app/build.gradle.kts || true
           echo "---- CMakeLists.txt ----"
           sed -n '1,260p' app/src/main/cpp/CMakeLists.txt || true
 
