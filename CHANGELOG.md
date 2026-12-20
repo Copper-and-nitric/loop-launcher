@@ -54,6 +54,9 @@ All entries are bilingual: Chinese first, then English.
 - **CI / 构建**：绕过 `android-actions/setup-android` 的 `sdkmanager tools` 失败；恢复误删的 adaptive icon、Java 17 `universal.tar.xz` 与 `gradle-wrapper.jar`；修复 `MainActivity` 的 `Environment` 导入。CI 使用固定签名密钥（GitHub secrets），debug 包可覆盖升级。
   **CI / build**: bypassed the `sdkmanager tools` failure in `android-actions/setup-android`; restored the accidentally deleted adaptive icons, Java 17 `universal.tar.xz` and `gradle-wrapper.jar`; fixed the `Environment` import in `MainActivity`. CI now signs with a fixed key (GitHub secrets), so debug APKs can be installed over each other.
 
+- **运行时修复**：统一游戏目录（安装写 `Android/data`、启动却查 `filesDir`）；微软登录改为 App 内 WebView 拦截 redirect；下载器补 429 重试上限、Range 200 处理与取消传播；rules 改为最后命中生效；版本排序按数字段比较。
+  **Runtime fixes**: one game directory for install/assemble/UI (install wrote `Android/data` while launch read `filesDir`); Microsoft login now uses an in-app WebView to catch the redirect; downloader got a 429 retry cap, Range 200 handling and cancellation propagation; rule matching is last-match-wins; version ordering compares numeric segments.
+
 ---
 
 ## [0.2.0-alpha] — 2026-10-26
