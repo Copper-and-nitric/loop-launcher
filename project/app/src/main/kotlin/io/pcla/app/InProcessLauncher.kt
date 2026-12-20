@@ -39,6 +39,8 @@ object InProcessLauncher {
     /** Load libs without starting the VM, to verify symbol resolution on its own. */
     fun loadNative(context: Context): Result<String> = runCatching {
         val libs = NativeBootstrap.loadLibs()
+        val failed = libs.filter { it.contains("失败") }
+        require(failed.isEmpty()) { "原生库加载失败：" + failed.joinToString("；") }
         val m = VMLauncher::class.java.getDeclaredMethod("launchJVM", Array<String>::class.java)
         "原生库：" + libs.joinToString("、") + "；launchJVM 已找到：" + m.name
     }
@@ -53,7 +55,10 @@ object InProcessLauncher {
         heapMb: Int,
         onLine: (String) -> Unit,
     ): Int? {
-        NativeBootstrap.loadLibs().forEach { onLine("原生库 $it") }
+        val libs = NativeBootstrap.loadLibs()
+        libs.forEach { onLine("原生库 $it") }
+        val failedLibs = libs.filter { it.contains("失败") }
+        if (failedLibs.isNotEmpty()) error("原生库加载失败：" + failedLibs.joinToString("；"))
         val runtime = RuntimePack.ensure(context, installed.javaMajor)
         // in-process there is no bin/java; native dlopens the JVM itself, so we only pass args and paths
         System.setProperty("java.home", runtime.home.absolutePath)
@@ -122,7 +127,7 @@ object InProcessLauncher {
      * 找不到就返回一个肯定不存在的占位，让上层显示 ✗，而不是抛异常把启动打断。
      */
     private fun findAssetDir(context: Context, name: String): String =
-        listOf(File(context.filesDir, "game/$name"), File(context.filesDir, name))
+        listOf(File(GameInstaller.gameRoot(context), name), File(context.filesDir, name))
             .firstOrNull { it.isDirectory }?.absolutePath
-            ?: File(context.filesDir, "game/$name").absolutePath
+            ?: File(GameInstaller.gameRoot(context), name).absolutePath
 }

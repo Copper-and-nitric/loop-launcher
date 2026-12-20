@@ -84,12 +84,24 @@ jobs:
           echo "sdkmanager=$SDKMGR"
 
           yes | "$SDKMGR" --sdk_root="$SDK" --licenses >/dev/null || true
-          yes | "$SDKMGR" --sdk_root="$SDK" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "cmake;3.22.1" \
-            "ndk;$NDK_VERSION"
+
+          # 下载 NDK/CMake 偶尔被网络打断；失败重试，别让一次抖动把整次构建打红
+          for attempt in 1 2 3; do
+            if yes | "$SDKMGR" --sdk_root="$SDK" \
+              "platform-tools" \
+              "platforms;android-34" \
+              "build-tools;34.0.0" \
+              "cmake;3.22.1" \
+              "ndk;$NDK_VERSION"; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "sdkmanager 连续 3 次失败"
+              exit 1
+            fi
+            echo "sdkmanager 第 $attempt 次失败，10 秒后重试"
+            sleep 10
+          done
 
           test -d "$SDK/platforms/android-34"
           test -d "$SDK/build-tools/34.0.0"

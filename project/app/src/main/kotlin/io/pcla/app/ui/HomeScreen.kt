@@ -492,4 +492,4 @@ private fun greeting(playerName: String?): String {
 }
 
 private fun versionReady(context: Context, version: String): Boolean =
-    File(context.filesDir, "game/versions/$version/$version.json").isFile
+    File(GameInstaller.gameRoot(context), "versions/$version/$version.json").isFile

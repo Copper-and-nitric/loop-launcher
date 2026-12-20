@@ -35,8 +35,10 @@ object VersionPolicy {
         val best = ranked.first()
         val top = best.second.score
         val tied = ranked.takeWhile { it.second.score >= top * (1 - TIE_RATIO) }
-        val winner = tied.last() // on a tie take the higher version number
-        val alternatives = ranked.drop(1).take(2).map { it.first }
+        // 分差在 TIE_RATIO 内算并列：并列里取版本号更新的那个（ranking 按分数排，tied.last() 是分最低的）
+        var winner = tied.first()
+        for (t in tied) if (newerVersion(t.first, winner.first)) winner = t
+        val alternatives = ranked.map { it.first }.filter { it != winner.first }.take(2)
 
         val m = winner.second
         val parts = mutableListOf("综合分 ${m.score}")
@@ -54,8 +56,31 @@ object VersionPolicy {
     fun ranking(profile: DeviceProfile): List<Pair<String, io.pcla.core.device.Measured>> =
         profile.measured.values
             .filter { it.verdict != Verdict.AVOID }
-            .sortedWith(compareByDescending<io.pcla.core.device.Measured> { it.score }.thenByDescending { it.version })
+            .sortedWith(
+                compareByDescending<io.pcla.core.device.Measured> { it.score }
+                    .thenByDescending { versionSortKey(it.version) }
+            )
             .map { it.version to it }
+
+    /** "1.20.1" > "1.9.2"：按数字段比较，字符串比较会得出反的结论。 */
+    private fun versionParts(v: String): List<Int> = v.split('.').mapNotNull { it.toIntOrNull() }
+
+    /** 排序键：每段补成 6 位数字再拼起来，字符串序就等于数字序。 */
+    private fun versionSortKey(v: String): String =
+        versionParts(v).joinToString(".") { it.toString().padStart(6, '0') }
+
+    private fun newerVersion(a: String, b: String): Boolean {
+        val pa = versionParts(a)
+        val pb = versionParts(b)
+        if (pa.isNotEmpty() && pb.isNotEmpty()) {
+            for (i in 0 until maxOf(pa.size, pb.size)) {
+                val x = pa.getOrElse(i) { 0 }
+                val y = pb.getOrElse(i) { 0 }
+                if (x != y) return x > y
+            }
+        }
+        return a > b
+    }
 
     /** Which of the installed versions are worth keeping (mark AVOID ones for the user to see). */
     fun audit(profile: DeviceProfile, installed: List<String>): List<VersionAudit> =

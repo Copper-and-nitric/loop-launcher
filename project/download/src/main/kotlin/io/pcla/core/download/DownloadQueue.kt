@@ -68,6 +68,8 @@ class DownloadQueue(
         publish()
 
         val workers = minOf(tasks.size, limiter.maxPermits).coerceAtLeast(1)
+        // 一条队列共享一个换源链：某个源在别的任务里失败过，后面的任务会自动把它排到后面
+        val chain = MirrorChain(tasks.flatMap { it.allUrls })
         val pool = Executors.newFixedThreadPool(workers) { r ->
             Thread(r, "pcla-queue-${r.hashCode()}").apply { isDaemon = true }
         }
@@ -81,7 +83,7 @@ class DownloadQueue(
                 }
                 gate.acquire()
                 try {
-                    val result = runOne(task, { n -> doneBytes.addAndGet(n); publish() }, isCancelled)
+                    val result = runOne(task, chain, { n -> doneBytes.addAndGet(n); publish() }, isCancelled)
                     results.add(result)
                     onTaskDone(result)
                 } catch (t: Throwable) {
@@ -105,15 +107,17 @@ class DownloadQueue(
     /** Try one task through the mirror chain in order; only declare failure once all are exhausted. */
     private fun runOne(
         task: DownloadTask,
+        chain: MirrorChain,
         onBytes: (Long) -> Unit,
         isCancelled: () -> Boolean,
     ): TaskResult {
         task.dest.parentFile?.mkdirs()
-        val chain = MirrorChain(task.allUrls)
         var lastError = "没有可用地址"
+        var lastMismatch: DownloadOutcome.HashMismatch? = null
         var first = true
 
-        for (url in chain.candidates()) {
+        // 共享链里还有别的任务的地址，只按本任务自己的候选排序取
+        for (url in chain.candidates().filter { it in task.allUrls }) {
             if (isCancelled()) return TaskResult.Skipped(task, "已取消")
             if (!first) {
                 // before switching mirrors drop the previous source's parts, so mismatched ranges can't be stitched into a bad file
@@ -121,7 +125,13 @@ class DownloadQueue(
             }
             first = false
 
-            when (val outcome = downloader.download(url, task.dest, task.sha1, onProgress = { n, _ -> onBytes(n) })) {
+            when (val outcome = downloader.download(
+                url,
+                task.dest,
+                task.sha1,
+                onProgress = { n, _ -> onBytes(n) },
+                isCancelled = isCancelled,
+            )) {
                 is DownloadOutcome.Success -> {
                     chain.reportSuccess(url)
                     absorbSuccess()
@@ -131,9 +141,14 @@ class DownloadQueue(
                     // this source served wrong bytes: try the next one, hand the bad file to the player only if none work
                     chain.reportFailure(url)
                     lastError = "SHA-1 不匹配（$url）"
+                    lastMismatch = outcome
                     File(task.dest.parentFile, "${task.dest.name}.parts").deleteRecursively()
                 }
-                is DownloadOutcome.Blocked -> return TaskResult.Err(task, outcome.message)
+                is DownloadOutcome.Blocked -> {
+                    // 地址被拦也换下一个源：别的镜像可能是正常域名
+                    chain.reportFailure(url)
+                    lastError = outcome.message
+                }
                 DownloadOutcome.Cancelled -> return TaskResult.Skipped(task, "已取消")
                 is DownloadOutcome.Failed -> {
                     chain.reportFailure(url)
@@ -141,6 +156,7 @@ class DownloadQueue(
                 }
             }
         }
+        lastMismatch?.let { return TaskResult.Bad(task, it) }
         return TaskResult.Err(task, lastError)
     }
 

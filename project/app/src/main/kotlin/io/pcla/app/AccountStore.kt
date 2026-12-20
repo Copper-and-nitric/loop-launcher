@@ -79,8 +79,11 @@ object AccountStore {
             val f = File(context.filesDir, FILE_NAME)
             val tmp = File(f.parentFile, "$FILE_NAME.tmp")
             tmp.writeText(root.toString())
-            if (f.exists()) f.delete()
-            tmp.renameTo(f)
+            // 先 rename（同目录原子替换），失败再覆盖写；不能先 delete，否则 rename 失败会连账号一起丢
+            if (!tmp.renameTo(f)) {
+                tmp.copyTo(f, overwrite = true)
+                tmp.delete()
+            }
         }.onFailure { LaunchLog.append(context, "账号写入失败：${it.javaClass.simpleName}") }
     }
 

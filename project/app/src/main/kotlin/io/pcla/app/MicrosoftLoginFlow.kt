@@ -15,13 +15,14 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
- * 正版登录的那一跳：起系统浏览器让玩家在**微软自己的页面**输密码，回到 App 后拿 code 换账号。
+ * 正版登录的那一跳：在 App 内的 WebView 里打开**微软自己的页面**输密码，回到 App 后拿 code 换账号。
  *
  * 为什么不把账号密码抄进启动器的网页框里：密码只该进 login.live.com，启动器经手一次就多一份泄露面；
  * 而且微软在浏览器里能处理双重验证、验证码、陌生设备提醒，这些自己模仿不出来。
  *
- * 回调靠 Manifest 里注册的 `login.live.com` scheme：微软 OAuth 允许把桌面型的 redirect_uri
- * （https://login.live.com/oauth20_desktop.srf）声明成可被 App 接管的 scheme。
+ * 为什么用 WebView 而不是系统浏览器：redirect_uri 是 https://login.live.com/oauth20_desktop.srf，
+ * Android 12+ 不会把未验证的 https 链接交回 App，系统浏览器那条路收不到回调；
+ * 在 WebView 里拦截这个地址就与系统版本无关（见 MicrosoftLoginActivity）。
  */
 object MicrosoftLoginFlow {
 
@@ -42,20 +43,27 @@ object MicrosoftLoginFlow {
         busy = true
         val state = UUID.randomUUID().toString()
         activity.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("state", state).apply()
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(MicrosoftLogin.authorizeUrl(state))).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(activity, MicrosoftLoginActivity::class.java).apply {
+            putExtra(MicrosoftLoginActivity.EXTRA_AUTHORIZE_URL, MicrosoftLogin.authorizeUrl(state))
         }
         try {
-            // 不能再用 startActivityForResult 直接开浏览器：浏览器可能是另一个任务，结果回不来。
-            // 真正的回调走 Manifest 里的 login.live.com intent-filter → MainActivity.onNewIntent。
+            // 回调由 WebView 拦截 redirect_uri 后转发回 onResult（见 MicrosoftLoginActivity）。
             activity.startActivity(intent)
         } catch (t: Throwable) {
             busy = false
             pending = null
-            Toast.makeText(activity, "打不开浏览器：" + (t.message ?: "没有可用的浏览器，请先装一个"), Toast.LENGTH_LONG).show()
-            onDone("打不开浏览器")
+            Toast.makeText(activity, "打不开登录页：" + (t.message ?: "未知原因"), Toast.LENGTH_LONG).show()
+            onDone("打不开登录页")
         }
+    }
+
+    /** 登录页被关掉（用户按返回）时复位状态，并给发起方一个“取消”的结果。 */
+    fun cancel() {
+        if (!busy) return
+        busy = false
+        val cb = pending
+        pending = null
+        cb?.invoke(null)
     }
 
     /** MainActivity.onNewIntent / onActivityResult 转发到这里。 */

@@ -513,7 +513,7 @@ private fun typeLabel(type: String): String = when (type) {
 }
 
 private fun isInstalled(context: android.content.Context, id: String): Boolean =
-    File(context.filesDir, "game/versions/$id/$id.json").isFile
+    File(GameInstaller.gameRoot(context), "versions/$id/$id.json").isFile
 
 /** Version manifest source used by the 游戏 category. Cached for the process lifetime. */
 private object VersionCatalog {

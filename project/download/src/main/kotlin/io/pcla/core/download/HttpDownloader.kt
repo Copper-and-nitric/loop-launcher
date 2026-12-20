@@ -225,8 +225,21 @@ class HttpDownloader(
         }
 
         return when (val r = Checksum.verify(tmp, expectedSha1)) {
-            is Checksum.HashResult.Mismatch -> DownloadOutcome.HashMismatch(tmp, url, r.expected, r.actual)
-                .also { onIssue?.onHashMismatch(it) }
+            is Checksum.HashResult.Mismatch -> {
+                val issue = DownloadOutcome.HashMismatch(tmp, url, r.expected, r.actual)
+                when (onIssue?.onHashMismatch(issue) ?: UserChoice.SHOW_URL) {
+                    UserChoice.DELETE_BAD_FILE -> {
+                        tmp.delete()
+                        DownloadOutcome.Failed("按你的选择删除了损坏文件")
+                    }
+                    UserChoice.FORCE_CONTINUE -> {
+                        log("⚠️ 高风险：玩家选择无视哈希不匹配，继续使用 ${tmp.name}")
+                        publish(tmp, dest)
+                        DownloadOutcome.Success(dest, written, r.actual, forced = true)
+                    }
+                    UserChoice.SHOW_URL -> issue
+                }
+            }
             is Checksum.HashResult.SizeMismatch -> DownloadOutcome.Failed("大小不对：${r.expected} vs ${r.actual}")
             is Checksum.HashResult.Match -> { publish(tmp, dest); DownloadOutcome.Success(dest, written, r.sha1) }
             Checksum.HashResult.NoHashProvided -> { publish(tmp, dest); DownloadOutcome.Success(dest, written, null) }
@@ -254,6 +267,10 @@ class HttpDownloader(
             try {
                 client.newCall(req).execute().use { resp: Response ->
                     if (resp.code == 429 || resp.code == 503) {
+                        // 必须设上限：持续限流时没有上限的退避会永远不返回，队列 futures.get() 挂死
+                        if (attempt >= cfg.maxRetries) {
+                            throw IOException("HTTP ${resp.code}：连续限流 ${attempt + 1} 次，放弃")
+                        }
                         val wait = min(60_000L, (1L shl min(attempt + 1, 6)) * 1000L)
                         onThrottled?.invoke()
                         log("HTTP ${resp.code}，退避 ${wait}ms 后重试（第 ${attempt + 1} 次）")
@@ -262,14 +279,18 @@ class HttpDownloader(
                         return@use
                     }
                     if (resp.code == 416) {   // server thinks it's already complete
-                        return
+                        if (have >= range.length) return
+                        throw IOException("HTTP 416：分片还没下完（$have/${range.length}）")
                     }
                     if (!resp.isSuccessful && resp.code != 206) {
                         throw IOException("HTTP ${resp.code}")
                     }
                     val body = resp.body ?: throw IOException("响应为空")
+                    // 200 = 服务器忽略了 Range：必须从 0 重写；接在 have 后面会把整文件拼到偏移处
+                    val startAt = if (resp.code == 206) have else 0L
                     RandomAccessFile(part, "rw").use { raf ->
-                        raf.seek(have)
+                        if (resp.code != 206) raf.setLength(0)
+                        raf.seek(startAt)
                         body.byteStream().use { input ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {

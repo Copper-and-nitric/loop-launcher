@@ -172,10 +172,12 @@ object Platform {
 
     fun allows(rules: List<Rule>, os: String = OS, arch: String = ARCH): Boolean {
         if (rules.isEmpty()) return true
+        // 原版语义：规则按顺序求值，最后一条命中的规则生效；有规则但没命中 = 不允许
+        var allowed = false
         for (r in rules) {
-            if (matches(r, os, arch)) return r.action == "allow"
+            if (matches(r, os, arch)) allowed = r.action == "allow"
         }
-        return false
+        return allowed
     }
 
     fun matches(rule: Rule, os: String = OS, arch: String = ARCH): Boolean {

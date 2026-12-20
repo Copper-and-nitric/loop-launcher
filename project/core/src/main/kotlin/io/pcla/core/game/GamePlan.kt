@@ -64,7 +64,8 @@ data class GamePlan(
 
             val assetFiles = assets.map { obj ->
                 val rel = AssetIndex.relativePath(obj.hash)
-                RemoteFile(rel, "$assetBase/${obj.hash.substring(0, 2)}/${obj.hash}", obj.hash, obj.size, RemoteFile.Kind.ASSET)
+                val prefix = if (obj.hash.length >= 2) obj.hash.substring(0, 2) else obj.hash
+                RemoteFile(rel, "$assetBase/$prefix/${obj.hash}", obj.hash, obj.size, RemoteFile.Kind.ASSET)
             }
 
             val client = clientUrl?.let {

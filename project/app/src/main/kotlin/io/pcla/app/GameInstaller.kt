@@ -76,6 +76,22 @@ object GameInstaller {
         return if (m == url) listOf(url) else listOf(m, url)
     }
 
+    /**
+     * The one place that decides where game files live.
+     *
+     * install(), assemble() and the UI's "installed?" checks must all call this. Before, install()
+     * preferred Android/data while assemble() and the UI looked in filesDir, so a freshly installed
+     * version was invisible to the launcher and the game refused to start.
+     */
+    fun gameRoot(context: Context): File {
+        val external = runCatching { context.getExternalFilesDir("game") }.getOrNull()
+        if (external != null) {
+            external.mkdirs()
+            if (external.isDirectory) return external
+        }
+        return File(context.filesDir, "game").apply { mkdirs() }
+    }
+
     suspend fun install(
         context: Context,
         versionId: String,
@@ -83,23 +99,23 @@ object GameInstaller {
         onProgress: (Progress) -> Unit,
     ): Installed = withContext(Dispatchers.IO) {
         // 优先使用外部存储（Android/data），失败时降级到私有目录作为备份
-        val root = try {
-            val externalDir = context.getExternalFilesDir("game")
-            if (externalDir != null && externalDir.exists()) {
-                externalDir
-            } else {
-                // 降级：使用私有目录作为备份
-                File(context.filesDir, "game").apply { mkdirs() }
-            }
-        } catch (e: Exception) {
-            // 权限异常时降级到私有目录
-            File(context.filesDir, "game").apply { mkdirs() }
-        }
+        val root = gameRoot(context)
 
         onProgress(Progress("读取版本清单"))
         // 官方清单也进候选：只靠 BMCLAPI 时它一抽风就整次「下载失败」
-        val manifestText = fetchText(MANIFEST_URLS.first())
-        val entry = VersionManifest.find(VersionManifest.parse(manifestText), versionId)
+        var manifestText: String? = null
+        var manifestError: Exception? = null
+        for (url in MANIFEST_URLS) {
+            try {
+                manifestText = fetchText(url)
+                break
+            } catch (e: Exception) {
+                manifestError = e
+            }
+        }
+        val manifest = manifestText
+            ?: throw IOException("拉不到版本清单：${manifestError?.message ?: "网络不通"}", manifestError)
+        val entry = VersionManifest.find(VersionManifest.parse(manifest), versionId)
             ?: error("清单里没有版本 $versionId")
 
         val versionDir = File(root, "versions/$versionId").apply { mkdirs() }
@@ -185,7 +201,7 @@ object GameInstaller {
      * libraries are read; no request is made.
      */
     fun assemble(context: Context, versionId: String, account: Account? = null): Installed {
-        val root = File(context.filesDir, "game")
+        val root = gameRoot(context)
         val versionJson = File(root, "versions/$versionId/$versionId.json")
         require(versionJson.isFile) {
             "还没下载 $versionId（找不到 ${versionJson.absolutePath}），先回启动页点①"

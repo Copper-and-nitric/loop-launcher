@@ -30,12 +30,11 @@ object SurfaceBridge {
     fun attach(surface: Surface): String? {
         return when (val r = runCatching { install(surface) }.getOrElse { -99 }) {
             0 -> null
-            -1 -> "dlopen libpojavexec.so 失败（原生库没打包进来？）"
-            -2 -> "libpojavexec.so 里没有 Surface 入口"
             -3 -> "Surface 还没准备好"
-            -4 -> "pojav_environ 还是 NULL：JNI_OnLoad 没跑到，已拦截（不会再闪退）"
+            -4 -> "libpojavexec.so 还没加载，或找不到 pojav_environ（先加载原生库再交接）"
+            -5 -> "ANativeWindow_fromSurface 失败：Surface 已失效？"
             -99 -> "调用 native 时崩了，见 logcat（tag PclaSurface）"
-            else -> "dlopen 返回 $r"
+            else -> "native 返回 $r"
         }
     }
 }
