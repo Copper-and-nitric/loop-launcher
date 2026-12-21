@@ -306,6 +306,18 @@ fun main(args: Array<String>) {
     eq("asset 落盘路径", "objects/ab/ab12cd34", gp.assets[0].relativePath)
     eq("client.jar 路径", "versions/1.16.5/1.16.5.jar", gp.clientJar?.relativePath)
 
+    // natives jar 的大小取自 classifier，不是 artifact（text2speech 曾因此误报「大小不对」）
+    val ttsMeta = VersionMeta.parse("""
+        {"id":"t","libraries":[
+          {"name":"com.mojang:text2speech:1.11.3",
+           "downloads":{"artifact":{"path":"com/mojang/text2speech/1.11.3/text2speech-1.11.3.jar","url":"https://l/a.jar","sha1":"a","size":13164},
+                        "classifiers":{"natives-linux":{"path":"com/mojang/text2speech/1.11.3/text2speech-1.11.3-natives-linux.jar","url":"https://l/n.jar","sha1":"b","size":7833}}},
+           "natives":{"linux":"natives-linux"}}
+        ]}
+    """)
+    val ttsPlan = GamePlan.build(ttsMeta, emptyList(), "t")
+    eq("natives 用 classifier 的大小", 7833L, ttsPlan.natives.firstOrNull()?.size)
+
     // Hash recheck: report only, never delete files
     val tmp = java.io.File(System.getProperty("java.io.tmpdir"), "pcla-selftest").apply { deleteRecursively(); mkdirs() }
     val fake = java.io.File(tmp, "objects/ab/ab12cd34").apply { parentFile.mkdirs(); writeText("x") }
