@@ -57,6 +57,9 @@ All entries are bilingual: Chinese first, then English.
 - **运行时修复**：统一游戏目录（安装写 `Android/data`、启动却查 `filesDir`）；微软登录改为 App 内 WebView 拦截 redirect；下载器补 429 重试上限、Range 200 处理与取消传播；rules 改为最后命中生效；版本排序按数字段比较。
   **Runtime fixes**: one game directory for install/assemble/UI (install wrote `Android/data` while launch read `filesDir`); Microsoft login now uses an in-app WebView to catch the redirect; downloader got a 429 retry cap, Range 200 handling and cancellation propagation; rule matching is last-match-wins; version ordering compares numeric segments.
 
+- **下载修复**：natives jar 的大小改用 classifiers 里的 size（之前误用 artifact 的大小，导致 text2speech 的 natives-linux 报「大小不对」）；清单 JSON 被截断时换源重试并校验 Content-Length；`libraries.minecraft.net` 也走 BMCLAPI maven 镜像。
+  **Download fixes**: natives jars now use the classifier size (the artifact size was used before, which made text2speech natives-linux fail with "size mismatch"); a truncated manifest JSON now retries the next source with a Content-Length check; `libraries.minecraft.net` goes through the BMCLAPI maven mirror.
+
 ---
 
 ## [0.2.0-alpha] — 2026-10-26

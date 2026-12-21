@@ -110,6 +110,7 @@ data class Library(
     val nativePath: String?,
     val nativeUrl: String?,
     val nativeSha1: String?,
+    val nativeSize: Long?,
     val rules: List<Rule>,
     val extractExclude: List<String>,
 ) {
@@ -137,6 +138,7 @@ data class Library(
                 nativePath = nativeEntry?.get("path") as? String,
                 nativeUrl = nativeEntry?.get("url") as? String,
                 nativeSha1 = nativeEntry?.get("sha1") as? String,
+                nativeSize = (nativeEntry?.get("size") as? Number)?.toLong(),
                 rules = Rule.parseList(m["rules"]),
                 extractExclude = (extract?.get("exclude") as? List<*>)?.filterIsInstance<String>().orEmpty(),
             )

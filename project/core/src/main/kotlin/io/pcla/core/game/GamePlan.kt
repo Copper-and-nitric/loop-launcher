@@ -52,7 +52,8 @@ data class GamePlan(
                 if (lib.nativePath != null) {
                     val url = lib.nativeUrl
                     if (url == null) missing.add(lib.name) else {
-                        natives.add(RemoteFile(lib.nativePath, url, lib.nativeSha1, lib.artifactSize, RemoteFile.Kind.LIBRARY))
+                        // natives jar 的大小/哈希在 classifiers 里，不是 artifact 的（两者通常不一样大）
+                        natives.add(RemoteFile(lib.nativePath, url, lib.nativeSha1, lib.nativeSize, RemoteFile.Kind.LIBRARY))
                     }
                 }
                 val path = lib.artifactPath ?: return@forEach

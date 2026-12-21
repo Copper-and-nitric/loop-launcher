@@ -15,6 +15,7 @@ import io.pcla.core.launch.LaunchCommand
 import io.pcla.core.launch.LaunchPlan
 import io.pcla.core.launch.Preflight
 import io.pcla.core.launch.VersionMeta
+import io.pcla.core.version.VersionEntry
 import io.pcla.core.version.VersionManifest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -66,6 +67,8 @@ object GameInstaller {
         .replace("https://piston-meta.mojang.com", BMCL)
         .replace("https://launcher.mojang.com", BMCL)
         .replace("https://resources.download.minecraft.net", "$BMCL/assets")
+        // 库 jar（libraries.minecraft.net）也走镜像：BMCLAPI 的 maven 路径
+        .replace("https://libraries.minecraft.net", "$BMCL/maven")
 
     /**
      * 同一份文件的候选地址：先镜像、再官方源。
@@ -103,34 +106,35 @@ object GameInstaller {
 
         onProgress(Progress("读取版本清单"))
         // 官方清单也进候选：只靠 BMCLAPI 时它一抽风就整次「下载失败」
-        var manifestText: String? = null
+        // 解析失败也换下一个源：CDN 偶尔会给出截断的响应（JSON 报「字符串未闭合」）
+        var manifestEntries: List<VersionEntry>? = null
         var manifestError: Exception? = null
         for (url in MANIFEST_URLS) {
             try {
-                manifestText = fetchText(url)
+                manifestEntries = VersionManifest.parse(fetchText(url))
                 break
             } catch (e: Exception) {
                 manifestError = e
             }
         }
-        val manifest = manifestText
+        val entries = manifestEntries
             ?: throw IOException("拉不到版本清单：${manifestError?.message ?: "网络不通"}", manifestError)
-        val entry = VersionManifest.find(VersionManifest.parse(manifest), versionId)
+        val entry = VersionManifest.find(entries, versionId)
             ?: error("清单里没有版本 $versionId")
 
         val versionDir = File(root, "versions/$versionId").apply { mkdirs() }
         val versionJson = File(versionDir, "$versionId.json")
-        writeText(versionJson, fetchText(mirrored(entry.url)))
+        writeText(versionJson, fetchText(entry.url))
 
         val meta = VersionMeta.parse(versionJson.readText())
         val assetsName = meta.assetsIndex ?: versionId
         val indexFile = File(root, "assets/indexes/$assetsName.json").apply { parentFile?.mkdirs() }
-        meta.assetIndexUrl?.let { writeText(indexFile, fetchText(mirrored(it))) }
+        meta.assetIndexUrl?.let { writeText(indexFile, fetchText(it)) }
         val assets = if (indexFile.isFile) AssetIndex.parse(indexFile.readText()) else emptyList()
 
         val (runtimeMeta, droppedLwjgl) = AndroidRuntime.strip(meta)
         onProgress(Progress("换上随包的 LWJGL 3.3.3（清单里 $droppedLwjgl 条 org.lwjgl 库不再下载）", 0, 0))
-        val plan = GamePlan.build(runtimeMeta, assets, versionId, clientUrl = meta.clientUrl?.let { mirrored(it) })
+        val plan = GamePlan.build(runtimeMeta, assets, versionId, clientUrl = meta.clientUrl)
         if (plan.missingUrls.isNotEmpty()) {
             onProgress(Progress("清单里有 ${plan.missingUrls.size} 个库没有下载地址", message = plan.missingUrls.take(3).joinToString()))
         }
@@ -340,7 +344,13 @@ object GameInstaller {
                         conn.disconnect()
                         throw IOException("HTTP $code")
                     }
-                    return conn.inputStream.bufferedReader().use { it.readText() }
+                    val expected = conn.contentLengthLong
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    // 有些 CDN 会半路掐断连接但连接本身不报错，读到的就是截断的 JSON（「字符串未闭合」）
+                    if (expected > 0 && bytes.size.toLong() != expected) {
+                        throw IOException("内容不完整：期望 $expected 字节，实际 ${bytes.size}")
+                    }
+                    return String(bytes, Charsets.UTF_8)
                 } catch (e: Exception) {
                     last = e
                     if (i == 0) Thread.sleep(400L)
@@ -377,6 +387,10 @@ object GameInstaller {
                     conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
                     if (expectedSize > 0 && tmp.length() != expectedSize) {
                         throw IOException("大小不对：期望 $expectedSize，实际 ${tmp.length()}")
+                    }
+                    // 清单里没写 size 时，至少用响应头兜底，别把截断的文件当完整文件
+                    if (conn.contentLengthLong > 0 && tmp.length() != conn.contentLengthLong) {
+                        throw IOException("内容不完整：期望 ${conn.contentLengthLong} 字节，实际 ${tmp.length()}")
                     }
                     // 只有完整下完的临时文件才改名，原子替换
                     if (target.exists()) target.delete()
