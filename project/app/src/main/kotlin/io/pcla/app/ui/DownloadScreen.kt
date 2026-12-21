@@ -526,14 +526,17 @@ private object VersionCatalog {
         cached?.let { return@withContext it }
         var last: Throwable? = null
         for (url in listOf(BMCL, MOJANG)) {
-            try {
-                val entries = VersionManifest.parse(fetchText(url))
-                if (entries.isNotEmpty()) {
-                    cached = entries
-                    return@withContext entries
+            repeat(2) { i ->
+                try {
+                    val entries = VersionManifest.parse(fetchText(url))
+                    if (entries.isNotEmpty()) {
+                        cached = entries
+                        return@withContext entries
+                    }
+                } catch (t: Throwable) {
+                    last = t
+                    if (i == 0) kotlinx.coroutines.delay(400)
                 }
-            } catch (t: Throwable) {
-                last = t
             }
         }
         throw last ?: IllegalStateException("版本清单为空")
@@ -547,8 +550,15 @@ private object VersionCatalog {
             setRequestProperty("User-Agent", "PCLA/0.7")
         }
         try {
-            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
-            return conn.inputStream.bufferedReader().use { it.readText() }
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code")
+            val expected = conn.contentLengthLong
+            val bytes = conn.inputStream.use { it.readBytes() }
+            // BMCLAPI 偶尔返回截断的 JSON，不校验长度会直接报「字符串未闭合」
+            if (expected > 0 && bytes.size.toLong() != expected) {
+                error("内容不完整：期望 $expected 字节，实际 ${bytes.size}")
+            }
+            return String(bytes, Charsets.UTF_8)
         } finally {
             conn.disconnect()
         }

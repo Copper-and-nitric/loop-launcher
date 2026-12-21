@@ -157,6 +157,9 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         LaunchLog.append(this, "Game: surfaceDestroyed")
         android.util.Log.i("PCLA-Game", "surfaceDestroyed")
+        // Surface 销毁后底层的 ANativeWindow 也失效了：释放并清空 pojavWindow，别留悬空指针
+        val err = runCatching { SurfaceBridge.detach() }.getOrElse { it.message ?: it.javaClass.simpleName }
+        if (err != null) LaunchLog.append(this, "Game: detach 失败：$err")
     }
 
     override fun onDestroy() {

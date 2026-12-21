@@ -1,6 +1,7 @@
 package io.pcla.app
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.WebResourceRequest
@@ -35,16 +36,27 @@ class MicrosoftLoginActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val target = request?.url?.toString() ?: return false
                 if (target.startsWith(MicrosoftLogin.REDIRECT_URL)) {
-                    handled = true
-                    MicrosoftLoginFlow.onResult(this@MicrosoftLoginActivity, Uri.parse(target))
-                    finish()
+                    finishWith(target)
                     return true
                 }
                 return false
             }
+
+            // 有些 ROM/WebView 对服务端 302 只触发 onPageStarted 不触发 shouldOverrideUrlLoading，
+            // 两条路都拦一次，避免登录页已经拿到 code 却卡在空白页。
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (url != null && url.startsWith(MicrosoftLogin.REDIRECT_URL)) finishWith(url)
+            }
         }
         setContentView(web)
         web.loadUrl(url)
+    }
+
+    private fun finishWith(target: String) {
+        if (handled) return
+        handled = true
+        MicrosoftLoginFlow.onResult(this, Uri.parse(target))
+        finish()
     }
 
     override fun onDestroy() {

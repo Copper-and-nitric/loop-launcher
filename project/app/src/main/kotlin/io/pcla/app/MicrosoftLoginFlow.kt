@@ -68,29 +68,34 @@ object MicrosoftLoginFlow {
 
     /** MainActivity.onNewIntent / onActivityResult 转发到这里。 */
     fun onResult(context: Context, data: Uri?) {
+        if (!busy) return
         val expected = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("state", null)
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove("state").apply()
-        busy = false
         val cb = pending
         pending = null
         if (data == null) {
+            busy = false
             cb?.invoke(null) // 玩家按了返回，不算错
             return
         }
         val gotState = data.getQueryParameter("state")
         if (!expected.isNullOrBlank() && gotState != null && gotState != expected) {
+            busy = false
             cb?.invoke("登录回调对不上（state 不一致），可能是别的程序发起的，请重新登录")
             return
         }
         val (code, err) = MicrosoftLogin.parseRedirect(data.toString())
         if (code == null) {
+            busy = false
             LaunchLog.append(context, "微软登录未完成：$err")
             cb?.invoke(err)
             return
         }
         LaunchLog.append(context, "拿到微软授权码，开始换账号")
+        // busy 要等换完令牌才复位，否则用户马上再点一次登录会并发跑两份授权流程
         scope.launch {
             val result = withContext(Dispatchers.IO) { MicrosoftAuth.finishLogin(code) }
+            busy = false
             when (result) {
                 is MicrosoftAuth.Result.Ok -> {
                     AccountStore.upsert(context, result.account, result.refreshToken)

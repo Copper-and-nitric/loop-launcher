@@ -17,6 +17,8 @@ data class VersionMeta(
     val libraries: List<Library>,
     val jvmArgs: List<Arg>,
     val gameArgs: List<Arg>,
+    val clientSha1: String? = null,
+    val clientSize: Long? = null,
 ) {
     companion object {
         fun parse(text: String): VersionMeta {
@@ -35,6 +37,8 @@ data class VersionMeta(
                 javaMajor = (javaVersion?.get("majorVersion") as? Number)?.toInt(),
                 assetIndexUrl = assetIndex?.get("url") as? String,
                 clientUrl = client?.get("url") as? String,
+                clientSha1 = client?.get("sha1") as? String,
+                clientSize = (client?.get("size") as? Number)?.toLong(),
                 libraries = libs,
                 jvmArgs = Arg.parseList(args?.get("jvm")),
                 gameArgs = Arg.parseList(args?.get("game") ?: root["minecraftArguments"]),

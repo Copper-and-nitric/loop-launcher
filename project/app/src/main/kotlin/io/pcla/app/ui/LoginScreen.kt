@@ -59,6 +59,8 @@ import kotlinx.coroutines.withContext
 /** 首页 / 启动页要求「弹出登录」时用这个计数，登录成功后账号变化自己会收尾。 */
 internal object LoginSignal {
     var request by mutableIntStateOf(0)
+    /** 已经自动打开过登录页的 request 值，避免回到首页时重复弹出。 */
+    var consumed by mutableIntStateOf(0)
 }
 
 /** 当前账号读一次就够，各页共用；变了用 [notifyAccountChanged] 让界面跟着刷新。 */

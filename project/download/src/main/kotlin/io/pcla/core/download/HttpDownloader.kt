@@ -164,13 +164,17 @@ class HttpDownloader(
                             log("⚠️ 高风险：玩家选择无视哈希不匹配，继续使用 ${merged.name}")
                             val len = merged.length()   // merged no longer exists after the rename, so take the length first
                             publish(merged, dest)
+                            partsDir.deleteRecursively()
                             DownloadOutcome.Success(dest, len, checkResult.actual, forced = true)
                         }
                         UserChoice.SHOW_URL -> issue
                     }
                 }
-                is Checksum.HashResult.SizeMismatch ->
+                is Checksum.HashResult.SizeMismatch -> {
+                    merged.delete()
+                    partsDir.deleteRecursively()
                     DownloadOutcome.Failed("大小不对：期望 ${checkResult.expected}，实际 ${checkResult.actual}")
+                }
                 is Checksum.HashResult.Match -> {
                     val len = merged.length()
                     publish(merged, dest)
@@ -204,13 +208,17 @@ class HttpDownloader(
         var written = 0L
         try {
             client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return DownloadOutcome.Failed("HTTP ${resp.code}")
+                if (!resp.isSuccessful) {
+                    tmp.delete()
+                    return DownloadOutcome.Failed("HTTP ${resp.code}")
+                }
                 val body = resp.body ?: return DownloadOutcome.Failed("响应为空")
                 val total = body.contentLength()
+                var cancelled = false
                 body.byteStream().use { input ->
                     tmp.outputStream().use { out ->
                         while (true) {
-                            if (isCancelled()) return DownloadOutcome.Cancelled
+                            if (isCancelled()) { cancelled = true; break }
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -219,8 +227,18 @@ class HttpDownloader(
                         }
                     }
                 }
+                if (cancelled) {
+                    tmp.delete()
+                    return DownloadOutcome.Cancelled
+                }
+                // 服务器没有给 Content-Length 时只能靠哈希；给了就必须对得上，否则是被掐断的文件
+                if (total > 0 && written != total) {
+                    tmp.delete()
+                    return DownloadOutcome.Failed("内容不完整：期望 $total 字节，实际 $written")
+                }
             }
         } catch (t: IOException) {
+            tmp.delete()
             return DownloadOutcome.Failed("连接异常：${t.message}", t)
         }
 

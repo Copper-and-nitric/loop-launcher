@@ -1,5 +1,6 @@
 package io.pcla.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,6 +61,8 @@ fun PclaApp() {
     var showLogin by rememberSaveable { mutableStateOf(false) }
     val saved = AccountState.remember(context)
     val current = saved.currentAccount()
+    // 登录页是盖在四栏上的全屏页：按系统返回键应回启动器，而不是直接把 App 关掉
+    BackHandler(enabled = showLogin) { showLogin = false }
 
     LaunchedEffect(reload) {
         report = null

@@ -65,6 +65,7 @@ object GameInstaller {
     fun mirrored(url: String): String = url
         .replace("https://launchermeta.mojang.com", BMCL)
         .replace("https://piston-meta.mojang.com", BMCL)
+        .replace("https://piston-data.mojang.com", BMCL)
         .replace("https://launcher.mojang.com", BMCL)
         .replace("https://resources.download.minecraft.net", "$BMCL/assets")
         // 库 jar（libraries.minecraft.net）也走镜像：BMCLAPI 的 maven 路径
@@ -134,7 +135,10 @@ object GameInstaller {
 
         val (runtimeMeta, droppedLwjgl) = AndroidRuntime.strip(meta)
         onProgress(Progress("换上随包的 LWJGL 3.3.3（清单里 $droppedLwjgl 条 org.lwjgl 库不再下载）", 0, 0))
-        val plan = GamePlan.build(runtimeMeta, assets, versionId, clientUrl = meta.clientUrl)
+        val plan = GamePlan.build(
+            runtimeMeta, assets, versionId,
+            clientUrl = meta.clientUrl, clientSha1 = meta.clientSha1, clientSize = meta.clientSize,
+        )
         if (plan.missingUrls.isNotEmpty()) {
             onProgress(Progress("清单里有 ${plan.missingUrls.size} 个库没有下载地址", message = plan.missingUrls.take(3).joinToString()))
         }
@@ -217,7 +221,11 @@ object GameInstaller {
 
         val (runtimeMeta, _) = AndroidRuntime.strip(meta)
         // clientUrl is only a placeholder here (GamePlan uses it for relative paths); nothing re-downloads
-        val plan0 = GamePlan.build(runtimeMeta, assets, versionId, clientUrl = meta.clientUrl?.let { mirrored(it) })
+        val plan0 = GamePlan.build(
+            runtimeMeta, assets, versionId,
+            clientUrl = meta.clientUrl?.let { mirrored(it) },
+            clientSha1 = meta.clientSha1, clientSize = meta.clientSize,
+        )
 
         val nativesDir = File(root, "natives")
         val lwjgl = LwjglAssets.install(context, root)
@@ -339,18 +347,19 @@ object GameInstaller {
                         instanceFollowRedirects = true
                         setRequestProperty("User-Agent", ua())
                     }
-                    if (conn.responseCode !in 200..299) {
+                    try {
                         val code = conn.responseCode
+                        if (code !in 200..299) throw IOException("HTTP $code")
+                        val expected = conn.contentLengthLong
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        // 有些 CDN 会半路掐断连接但连接本身不报错，读到的就是截断的 JSON（「字符串未闭合」）
+                        if (expected > 0 && bytes.size.toLong() != expected) {
+                            throw IOException("内容不完整：期望 $expected 字节，实际 ${bytes.size}")
+                        }
+                        return String(bytes, Charsets.UTF_8)
+                    } finally {
                         conn.disconnect()
-                        throw IOException("HTTP $code")
                     }
-                    val expected = conn.contentLengthLong
-                    val bytes = conn.inputStream.use { it.readBytes() }
-                    // 有些 CDN 会半路掐断连接但连接本身不报错，读到的就是截断的 JSON（「字符串未闭合」）
-                    if (expected > 0 && bytes.size.toLong() != expected) {
-                        throw IOException("内容不完整：期望 $expected 字节，实际 ${bytes.size}")
-                    }
-                    return String(bytes, Charsets.UTF_8)
                 } catch (e: Exception) {
                     last = e
                     if (i == 0) Thread.sleep(400L)
@@ -384,13 +393,14 @@ object GameInstaller {
                         conn.disconnect()
                         throw IOException("HTTP $code")
                     }
+                    val headerSize = conn.contentLengthLong
                     conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
                     if (expectedSize > 0 && tmp.length() != expectedSize) {
                         throw IOException("大小不对：期望 $expectedSize，实际 ${tmp.length()}")
                     }
                     // 清单里没写 size 时，至少用响应头兜底，别把截断的文件当完整文件
-                    if (conn.contentLengthLong > 0 && tmp.length() != conn.contentLengthLong) {
-                        throw IOException("内容不完整：期望 ${conn.contentLengthLong} 字节，实际 ${tmp.length()}")
+                    if (headerSize > 0 && tmp.length() != headerSize) {
+                        throw IOException("内容不完整：期望 $headerSize 字节，实际 ${tmp.length()}")
                     }
                     // 只有完整下完的临时文件才改名，原子替换
                     if (target.exists()) target.delete()
@@ -412,7 +422,13 @@ object GameInstaller {
 
     private fun writeText(file: File, text: String) {
         file.parentFile?.mkdirs()
-        file.writeText(text)
+        // 先写临时文件再改名：半截写入的版本 json 会让下次 assemble 解析失败
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(file)) {
+            tmp.copyTo(file, overwrite = true)
+            tmp.delete()
+        }
     }
 
     private fun isUpToDate(file: File, sha1: String?): Boolean =

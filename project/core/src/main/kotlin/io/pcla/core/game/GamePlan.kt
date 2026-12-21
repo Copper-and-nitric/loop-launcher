@@ -41,6 +41,8 @@ data class GamePlan(
             assets: List<AssetObject>,
             versionId: String,
             clientUrl: String? = null,
+            clientSha1: String? = null,
+            clientSize: Long? = null,
             assetBase: String = ASSET_BASE,
         ): GamePlan {
             val libs = ArrayList<RemoteFile>()
@@ -70,7 +72,7 @@ data class GamePlan(
             }
 
             val client = clientUrl?.let {
-                RemoteFile("versions/$versionId/$versionId.jar", it, null, null, RemoteFile.Kind.CLIENT)
+                RemoteFile("versions/$versionId/$versionId.jar", it, clientSha1, clientSize, RemoteFile.Kind.CLIENT)
             }
 
             return GamePlan(libs, assetFiles, client, natives, missing)

@@ -15,6 +15,7 @@ object SurfaceBridge {
     }
 
     private external fun install(surface: Surface): Int
+    private external fun uninstall(): Int
     private external fun probe(): String
 
     /** Which Surface entry points libpojavexec.so has, for the self-check card. */
@@ -34,6 +35,15 @@ object SurfaceBridge {
             -4 -> "libpojavexec.so 还没加载，或找不到 pojav_environ（先加载原生库再交接）"
             -5 -> "ANativeWindow_fromSurface 失败：Surface 已失效？"
             -99 -> "调用 native 时崩了，见 logcat（tag PclaSurface）"
+            else -> "native 返回 $r"
+        }
+    }
+
+    /** Release the ANativeWindow we handed over when the Surface goes away; null means done (or nothing held). */
+    fun detach(): String? {
+        return when (val r = runCatching { uninstall() }.getOrElse { -99 }) {
+            0, -1, -2 -> null
+            -99 -> "释放 native window 时崩了，见 logcat（tag PclaSurface）"
             else -> "native 返回 $r"
         }
     }

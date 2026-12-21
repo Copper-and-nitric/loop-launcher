@@ -306,6 +306,19 @@ fun main(args: Array<String>) {
     eq("asset 落盘路径", "objects/ab/ab12cd34", gp.assets[0].relativePath)
     eq("client.jar 路径", "versions/1.16.5/1.16.5.jar", gp.clientJar?.relativePath)
 
+    // client.jar 的 sha1/size 在 downloads.client 里；之前只拿了 url，导致损坏或半截的 client 被当作已存在
+    val cmeta = VersionMeta.parse("""
+        {"id":"c","downloads":{"client":{"url":"https://piston-data.mojang.com/v1/objects/aa/client.jar","sha1":"cafe","size":12345}}}
+    """)
+    eq("解析 client sha1", "cafe", cmeta.clientSha1)
+    eq("解析 client 大小", 12345L, cmeta.clientSize)
+    val cplan = GamePlan.build(
+        cmeta, emptyList(), "c",
+        clientUrl = cmeta.clientUrl, clientSha1 = cmeta.clientSha1, clientSize = cmeta.clientSize,
+    )
+    eq("client 文件带 sha1", "cafe", cplan.clientJar?.sha1)
+    eq("client 文件带大小", 12345L, cplan.clientJar?.size)
+
     // natives jar 的大小取自 classifier，不是 artifact（text2speech 曾因此误报「大小不对」）
     val ttsMeta = VersionMeta.parse("""
         {"id":"t","libraries":[

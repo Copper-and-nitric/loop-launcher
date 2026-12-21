@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,9 +79,19 @@ internal fun HomeScreen(
     // 启动那一刻才发现正版令牌过期，就把错误停在页面上，别让玩家以为「点了没反应」
     var authProblem by remember { mutableStateOf<String?>(null) }
     var needLogin by remember { mutableStateOf(false) }
-    var dismissedFor by remember { mutableIntStateOf(0) }
+    // 令牌过期时 account 仍然是非空的，所以不能再用「account == null」作为条件，否则登录页弹不出来
     LaunchedEffect(LoginSignal.request) {
-        if (LoginSignal.request > dismissedFor && account == null) onOpenLogin()
+        if (LoginSignal.request > LoginSignal.consumed) {
+            LoginSignal.consumed = LoginSignal.request
+            onOpenLogin()
+        }
+    }
+    // 重新登录成功后自动收起旧的错误横幅（同一账号 uuid 不变也能收起）
+    LaunchedEffect(account?.uuid) {
+        if (account != null) {
+            authProblem = null
+            needLogin = false
+        }
     }
 
     val version = report.recommendation.version
@@ -176,12 +185,6 @@ internal fun HomeScreen(
             lineHeight = 33.sp,
             letterSpacing = (-0.3).sp,
         )
-        // 重新登录过就不再挂着旧错误
-        if (account != null && dismissedFor < LoginSignal.request) {
-            dismissedFor = LoginSignal.request
-            authProblem = null
-            needLogin = false
-        }
         authProblem?.let {
             Spacer(Modifier.height(12.dp))
             AuthBanner(it, needLogin, onOpenLogin, onDismiss = { authProblem = null; needLogin = false })

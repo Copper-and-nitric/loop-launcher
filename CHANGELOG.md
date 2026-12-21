@@ -60,6 +60,9 @@ All entries are bilingual: Chinese first, then English.
 - **下载修复**：natives jar 的大小改用 classifiers 里的 size（之前误用 artifact 的大小，导致 text2speech 的 natives-linux 报「大小不对」）；清单 JSON 被截断时换源重试并校验 Content-Length；`libraries.minecraft.net` 也走 BMCLAPI maven 镜像。
   **Download fixes**: natives jars now use the classifier size (the artifact size was used before, which made text2speech natives-linux fail with "size mismatch"); a truncated manifest JSON now retries the next source with a Content-Length check; `libraries.minecraft.net` goes through the BMCLAPI maven mirror.
 
+- **本轮补修**：client.jar 也走 BMCLAPI 镜像并校验清单里的 SHA-1/大小（之前 `piston-data.mojang.com` 没映射，且 client 只按「文件非空」判定已存在）；版本 json 改为原子写、下载连接读取完即释放；下载页版本清单增加截断校验与重试；磁盘资源拷贝改临时文件+改名，避免中断留下半截 jar；Surface 销毁时释放 ANativeWindow；令牌过期时登录页会真正弹出，登录页按系统返回键不再退出 App；微软登录 WebView 两条跳转回调都拦截，换令牌期间保持 busy。
+  **Fixes in this pass**: client.jar now goes through the BMCLAPI mirror and is verified against the manifest SHA-1/size (previously `piston-data.mojang.com` was unmapped and the client counted as installed if it was merely non-empty); version json writes are atomic and HTTP connections are disconnected after reading; the download page's version manifest got truncation checks and retries; asset copies write to a temp file before renaming so a kill cannot leave a half-written jar; the ANativeWindow is released when the Surface is destroyed; expired tokens now actually open the login screen, system Back on the login screen no longer exits the app; the Microsoft login WebView intercepts both redirect callbacks and stays busy while exchanging the token.
+
 ---
 
 ## [0.2.0-alpha] — 2026-10-26
